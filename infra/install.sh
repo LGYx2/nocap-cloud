@@ -255,7 +255,8 @@ updating=0
 if [ -n "$current" ] && [ "$current" != "$VERSION" ]; then
   updating=1
   info "Saving the database and settings of $current"
-  mkdir -p -m 700 "$INSTALL_DIR/backups"
+  mkdir -p "$INSTALL_DIR/backups"
+  chmod 700 "$INSTALL_DIR/backups"
   compose up -d --wait postgres >/dev/null 2>&1 || fatal "The database does not start, so there is nothing to go back to. Not updating."
   dump="$INSTALL_DIR/backups/$(date -u +%Y%m%d-%H%M%S)-$current.dump"
   (umask 077; docker exec nocap-postgres pg_dump -U nocap -Fc nocap > "$dump") \

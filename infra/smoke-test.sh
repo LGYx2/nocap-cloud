@@ -253,8 +253,8 @@ python3 -m http.server 8099 --bind 127.0.0.1 --directory /tmp/fake >/dev/null 2>
 server=$!
 sleep 1
 refuses_unsigned() {
-  ! NOCAP_RELEASES_URL=http://127.0.0.1:8099 NOCAP_SKIP_OS_CHECK=1 \
-    sh "$HERE/install.sh" --version v9.9.9 > /tmp/fake.log 2>&1
+  if NOCAP_RELEASES_URL=http://127.0.0.1:8099 NOCAP_SKIP_OS_CHECK=1 \
+    sh "$HERE/install.sh" --version v9.9.9 > /tmp/fake.log 2>&1; then return 1; fi
   cat /tmp/fake.log
   grep -q 'The signature of v9.9.9 is not valid' /tmp/fake.log
 }
