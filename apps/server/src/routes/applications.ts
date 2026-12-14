@@ -24,7 +24,7 @@ import type { AppContext } from "../app";
 import { audit } from "../audit";
 import { secretBox } from "../crypto";
 import { repoFullName } from "../git";
-import { HttpError, parseBody, requireAuth } from "../http";
+import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
 import {
   findApplication,
   findDeployment,
@@ -41,6 +41,7 @@ type IdParams = { Params: { id: string } };
 
 export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
   const { db, config, runtime, deployer, git } = ctx;
+  const { recent, once } = confirmGuards(db);
 
   const record = (
     request: FastifyRequest,
@@ -169,7 +170,7 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.delete<IdParams>(
     "/api/applications/:id",
-    { preHandler: requireAuth },
+    { preHandler: [requireAuth, once] },
     async (request, reply) => {
       const current = await findApplication(db, request.params.id);
       if (current.status === "building") {
@@ -322,6 +323,12 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       const input = parseBody(domainInputSchema, request, reply);
       if (!input) return;
       const current = await findApplication(db, request.params.id);
+      if (input.hostname === (await git.panelHost())) {
+        return reply.code(400).send({
+          error: "Check the highlighted fields",
+          fields: { hostname: "This is the panel's own domain" },
+        });
+      }
       const [taken] = await db
         .select({ id: domains.id })
         .from(domains)
@@ -352,21 +359,36 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
 
   // ---------------------------------------------------------------- environment
 
+  // Names only. The values come from /env/reveal, after a confirmation.
   app.get<IdParams>("/api/applications/:id/env", { preHandler: requireAuth }, async (request) => {
     const current = await findApplication(db, request.params.id);
     const rows = await db
-      .select()
+      .select({ key: envVars.key })
       .from(envVars)
       .where(eq(envVars.applicationId, current.id))
       .orderBy(envVars.key);
-    const linked = await linkedVariables(current.id);
-    if (rows.length === 0) return { vars: [], linked };
-    const box = secretBox(config.NOCAP_SECRET);
     return {
-      vars: rows.map((row) => ({ key: row.key, value: box.open(row.valueEnc) })),
-      linked,
+      vars: rows.map((row) => ({ key: row.key, value: null })),
+      linked: await linkedVariables(current.id),
     };
   });
+
+  app.post<IdParams>(
+    "/api/applications/:id/env/reveal",
+    { preHandler: [requireAuth, recent] },
+    async (request) => {
+      const current = await findApplication(db, request.params.id);
+      const rows = await db
+        .select()
+        .from(envVars)
+        .where(eq(envVars.applicationId, current.id))
+        .orderBy(envVars.key);
+      await record(request, "env.viewed", current.id);
+      if (rows.length === 0) return { vars: [] };
+      const box = secretBox(config.NOCAP_SECRET);
+      return { vars: rows.map((row) => ({ key: row.key, value: box.open(row.valueEnc) })) };
+    },
+  );
 
   app.put<IdParams>(
     "/api/applications/:id/env",
@@ -382,21 +404,30 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
           error: `${clash.key} comes from a linked database. Unlink it first or use another name.`,
         });
       }
+      await recent(request);
       const box = secretBox(config.NOCAP_SECRET);
       await db.transaction(async (tx) => {
+        const saved = new Map(
+          (await tx.select().from(envVars).where(eq(envVars.applicationId, current.id))).map(
+            (row) => [row.key, row.valueEnc],
+          ),
+        );
+        // The panel does not know the values it has not shown, so it sends only the names.
+        const unknown = input.vars.find((v) => v.value == null && !saved.has(v.key));
+        if (unknown) throw new HttpError(400, `Enter a value for ${unknown.key}.`);
         await tx.delete(envVars).where(eq(envVars.applicationId, current.id));
         if (input.vars.length > 0) {
           await tx.insert(envVars).values(
             input.vars.map((v) => ({
               applicationId: current.id,
               key: v.key,
-              valueEnc: box.seal(v.value),
+              valueEnc: v.value == null ? (saved.get(v.key) ?? "") : box.seal(v.value),
             })),
           );
         }
       });
       await record(request, "env.updated", current.id, { keys: input.vars.map((v) => v.key) });
-      return { vars: input.vars };
+      return { vars: input.vars.map((v) => ({ key: v.key, value: null })) };
     },
   );
 }

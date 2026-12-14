@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stackFromImage, type Application, type MonitoringOverview } from "@nocap/shared";
 import { detectStack } from "../src/detect";
 import { short } from "../src/runtime";
-import { admin, createTestApp, sessionCookie, type TestContext } from "./helpers";
+import { admin, confirm, createTestApp, sessionCookie, type TestContext } from "./helpers";
 
 let t: TestContext;
 let cookie: string;
@@ -78,6 +78,7 @@ describe("monitoring", () => {
 
   it("opens an incident after two failed checks and resolves it when the app answers", async () => {
     const app = await deployedApp();
+    await confirm(t);
     await call("PUT", "/api/monitoring/alerts", { webhookUrl: "https://hooks.example.com/T1/abc" });
     t.down.add(short(app.id));
 
@@ -145,6 +146,7 @@ describe("monitoring", () => {
     expect(bad.statusCode).toBe(400);
     expect((await call("POST", "/api/monitoring/alerts/test")).statusCode).toBe(409);
 
+    await confirm(t);
     const saved = await call("PUT", "/api/monitoring/alerts", {
       webhookUrl: "https://hooks.example.com/services/T1/secret-part",
     });
@@ -154,6 +156,7 @@ describe("monitoring", () => {
     expect((await call("POST", "/api/monitoring/alerts/test")).statusCode).toBe(200);
     expect(String(t.alerts[0]?.content)).toContain("test alert");
 
+    await confirm(t);
     await call("PUT", "/api/monitoring/alerts", { webhookUrl: "" });
     expect((await call("GET", "/api/monitoring/alerts")).json().alerts.webhookHost).toBeNull();
   });

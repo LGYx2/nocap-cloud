@@ -6,12 +6,15 @@ import { githubManifestSchema, gitlabInputSchema, settingsUpdateSchema } from "@
 import type { AppContext } from "../app";
 import { audit } from "../audit";
 import { safeEqual, validGithubSignature } from "../git";
-import { HttpError, parseBody, requireAuth } from "../http";
+import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
+
+import { UUID } from "../views";
 
 type IdParams = { Params: { id: string } };
 
 export async function gitRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
   const { db, git, deployer } = ctx;
+  const { recent, once } = confirmGuards(db);
 
   /** Queues a deployment unless one is already waiting or running. Returns its id, or null. */
   async function deployIfIdle(applicationId: string, trigger: string): Promise<string | null> {
@@ -52,6 +55,7 @@ export async function gitRoutes(app: FastifyInstance, ctx: AppContext): Promise<
   app.patch("/api/settings", { preHandler: requireAuth }, async (request, reply) => {
     const input = parseBody(settingsUpdateSchema, request, reply);
     if (!input) return;
+    await once(request);
     await git.setPanelUrl(input.panelUrl);
     await audit(db, { action: "settings.updated", userId: request.user?.id, ip: request.ip });
     return { settings: await git.panelSettings() };
@@ -131,7 +135,7 @@ export async function gitRoutes(app: FastifyInstance, ctx: AppContext): Promise<
 
   app.delete<IdParams>(
     "/api/git-providers/:id",
-    { preHandler: requireAuth },
+    { preHandler: [requireAuth, once] },
     async (request, reply) => {
       await git.remove(request.params.id);
       await audit(db, {
@@ -145,10 +149,33 @@ export async function gitRoutes(app: FastifyInstance, ctx: AppContext): Promise<
     },
   );
 
+  /** Secret part of the deploy hook URL: POST /api/hooks/deploy/<token>. */
+  app.get<IdParams>(
+    "/api/applications/:id/deploy-token",
+    { preHandler: [requireAuth, recent] },
+    async (request) => {
+      if (!UUID.test(request.params.id)) throw new HttpError(404, "Application not found");
+      const [row] = await db
+        .select({ id: applications.id, deployToken: applications.deployToken })
+        .from(applications)
+        .where(eq(applications.id, request.params.id));
+      if (!row) throw new HttpError(404, "Application not found");
+      await audit(db, {
+        action: "application.deploy_token_viewed",
+        userId: request.user?.id,
+        targetType: "application",
+        targetId: row.id,
+        ip: request.ip,
+      });
+      return { deployToken: row.deployToken };
+    },
+  );
+
   app.post<IdParams>(
     "/api/applications/:id/deploy-token",
-    { preHandler: requireAuth },
+    { preHandler: [requireAuth, recent] },
     async (request) => {
+      if (!UUID.test(request.params.id)) throw new HttpError(404, "Application not found");
       const token = randomBytes(24).toString("hex");
       const [row] = await db
         .update(applications)

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applications, auditLogs } from "@nocap/db";
-import { admin, createTestApp, sessionCookie, type TestContext } from "./helpers";
+import { admin, confirm, createTestApp, sessionCookie, type TestContext } from "./helpers";
 
 let t: TestContext;
 let cookie: string;
@@ -90,6 +90,7 @@ describe("projects", () => {
     const project = await create("Doomed");
     await t.db.insert(applications).values({ projectId: project.id, name: "api" });
 
+    await confirm(t);
     const res = await call("DELETE", `/api/projects/${project.id}`);
     expect(res.statusCode).toBe(204);
     expect((await call("GET", `/api/projects/${project.id}`)).statusCode).toBe(404);

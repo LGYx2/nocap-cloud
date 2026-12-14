@@ -14,7 +14,7 @@ import { audit } from "../audit";
 import { secretBox } from "../crypto";
 import { databaseRow, findDatabase, loadDatabases } from "../databases";
 import { connectionUrl, ENGINE_SPECS, generatePassword } from "../engines";
-import { HttpError, parseBody, requireAuth } from "../http";
+import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
 import { short } from "../runtime";
 import { UUID } from "../views";
 
@@ -24,6 +24,7 @@ type IdParams = { Params: { id: string } };
 
 export async function databaseRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
   const { db, config, runtime, databases: service } = ctx;
+  const { recent, once } = confirmGuards(db);
 
   const record = (
     request: FastifyRequest,
@@ -94,7 +95,7 @@ export async function databaseRoutes(app: FastifyInstance, ctx: AppContext): Pro
 
   app.get<IdParams>(
     "/api/databases/:id/connection",
-    { preHandler: requireAuth },
+    { preHandler: [requireAuth, recent] },
     async (request): Promise<DatabaseConnection> => {
       const row = await databaseRow(db, request.params.id);
       const password = service.password(row);
@@ -157,6 +158,7 @@ export async function databaseRoutes(app: FastifyInstance, ctx: AppContext): Pro
         const names = [...new Set(current.links.map((link) => link.applicationName))].join(", ");
         throw new HttpError(409, `Unlink it from ${names} first.`);
       }
+      await once(request);
       const keepData = request.query.keepData === "true";
       await service.destroy(current.id, keepData).catch(() => {
         throw new HttpError(503, "Docker is not reachable on this server.");

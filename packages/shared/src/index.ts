@@ -7,6 +7,7 @@ export * from "./git";
 export * from "./catalog";
 export * from "./databases";
 export * from "./monitoring";
+export * from "./security";
 
 const email = z
   .string()
@@ -24,6 +25,8 @@ export const setupSchema = z.object({
       error: `Use at least ${PASSWORD_MIN_LENGTH} characters`,
     })
     .max(200),
+  /** Printed by the installer. Proves that whoever sets up the panel controls the server. */
+  code: z.string().trim().max(100).optional(),
 });
 export type SetupInput = z.infer<typeof setupSchema>;
 
@@ -72,6 +75,8 @@ export interface PublicUser {
 
 export interface SetupStatus {
   needsSetup: boolean;
+  /** Setup asks for the code the installer printed. */
+  codeRequired: boolean;
 }
 
 export interface HealthResponse {
@@ -83,4 +88,6 @@ export interface ApiError {
   error: string;
   /** Field-level messages for validation errors, keyed by field name. */
   fields?: Record<string, string>;
+  /** The action needs the person to confirm it is them first, then try again. */
+  confirm?: boolean;
 }

@@ -109,7 +109,6 @@ export async function loadApplications(
           ? { id: row.gitProviderId, name: row.providerName, type: row.providerType }
           : null,
       autoDeploy: row.autoDeploy,
-      deployToken: row.deployToken,
       branch: row.branch,
       dockerfilePath: row.dockerfilePath,
       image: row.image,

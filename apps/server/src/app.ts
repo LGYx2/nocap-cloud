@@ -4,14 +4,22 @@ import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { sql } from "drizzle-orm";
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import Fastify, {
+  type FastifyInstance,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from "fastify";
 import type { Database } from "@nocap/db";
 import type { ApiError, HealthResponse, PublicUser } from "@nocap/shared";
-import { findSessionUser, SESSION_COOKIE } from "./auth/sessions";
+import { setUpAudit } from "./audit";
+import { AccessList } from "./auth/access";
+import { PasskeyService } from "./auth/passkeys";
+import { findSession, readSessionToken, type SessionState } from "./auth/sessions";
 import type { Config } from "./config";
 import { DatabaseService } from "./databases";
 import { Deployer } from "./deployer";
 import { GitService } from "./git";
+import { ConfirmError } from "./http";
 import { Monitor } from "./monitor";
 import { applicationRoutes } from "./routes/applications";
 import { authRoutes } from "./routes/auth";
@@ -20,11 +28,13 @@ import { gitRoutes } from "./routes/git";
 import { monitoringRoutes } from "./routes/monitoring";
 import { overviewRoutes } from "./routes/overview";
 import { projectRoutes } from "./routes/projects";
+import { securityRoutes } from "./routes/security";
 import { DockerCliRuntime, type Runtime } from "./runtime";
 
 declare module "fastify" {
   interface FastifyRequest {
     user: PublicUser | null;
+    session: SessionState | null;
   }
   interface FastifyInstance {
     deployer: Deployer;
@@ -41,6 +51,8 @@ export interface AppContext {
   git: GitService;
   databases: DatabaseService;
   monitor: Monitor;
+  passkeys: PasskeyService;
+  access: AccessList;
 }
 
 /** What buildApp needs; the runtime and deployer are created when not given (tests pass fakes). */
@@ -65,6 +77,24 @@ const SECURITY_HEADERS: Record<string, string> = {
     "form-action 'self' https://github.com",
 };
 
+/** Calls that do not come from the panel. Each is checked against its own secret. */
+const isWebhook = (path: string) =>
+  path.startsWith("/api/webhooks/") || path.startsWith("/api/hooks/");
+
+/**
+ * Refuses changes sent by another site. The session cookie is SameSite=Lax, but browsers count
+ * every subdomain as the same site, and apps deployed here often live next to the panel's domain.
+ */
+export function isCrossOrigin(request: FastifyRequest): boolean {
+  if (request.method === "GET" || request.method === "HEAD") return false;
+  const site = request.headers["sec-fetch-site"];
+  if (site !== undefined) return site !== "same-origin";
+  // Browsers leave Sec-Fetch-Site out on plain HTTP, but send Origin with every change.
+  const origin = request.headers.origin;
+  if (origin === undefined) return false;
+  return !URL.canParse(origin) || new URL(origin).host !== request.host;
+}
+
 export async function buildApp(
   options: AppOptions,
   logger: FastifyServerOptions["logger"] = false,
@@ -84,13 +114,27 @@ export async function buildApp(
     options.deployer ?? new Deployer({ db, config, runtime, git, databases, log: app.log });
   // Created here, started in index.ts: tests run its rounds by hand.
   const monitor = options.monitor ?? new Monitor({ db, config, runtime, log: app.log });
-  const ctx: AppContext = { db, config, runtime, deployer, git, databases, monitor };
+  setUpAudit(db, config.NOCAP_SECRET);
+  const passkeys = new PasskeyService(db);
+  const access = new AccessList(db);
+  const ctx: AppContext = {
+    db,
+    config,
+    runtime,
+    deployer,
+    git,
+    databases,
+    monitor,
+    passkeys,
+    access,
+  };
   app.decorate("deployer", deployer);
   app.decorate("databases", databases);
   app.decorate("monitor", monitor);
   app.addHook("onClose", async () => monitor.stop());
 
   app.decorateRequest("user", null);
+  app.decorateRequest("session", null);
 
   await app.register(cookie);
   await app.register(rateLimit, {
@@ -101,15 +145,35 @@ export async function buildApp(
     }),
   });
 
-  app.addHook("onSend", async (_request, reply) => {
+  app.addHook("onSend", async (request, reply) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) reply.header(name, value);
+    if (request.protocol === "https") {
+      reply.header("strict-transport-security", "max-age=31536000");
+    }
+    // Answers can hold secrets and private data, so no browser or proxy keeps a copy.
+    if (request.url.startsWith("/api/")) reply.header("cache-control", "no-store");
   });
 
   // Load the signed-in user for API calls only; static files do not need the database.
-  app.addHook("onRequest", async (request) => {
-    if (!request.url.startsWith("/api/")) return;
-    const token = request.cookies[SESSION_COOKIE];
-    if (token) request.user = await findSessionUser(db, token);
+  app.addHook("onRequest", async (request, reply) => {
+    const path = request.url.split("?")[0] ?? "";
+    if (!path.startsWith("/api/") || path === "/api/health" || isWebhook(path)) return;
+    if (isCrossOrigin(request)) {
+      return reply
+        .code(403)
+        .send({ error: "This request came from another site" } satisfies ApiError);
+    }
+    if (!(await access.permits(request.ip))) {
+      return reply
+        .code(403)
+        .send({ error: "This panel does not allow your address" } satisfies ApiError);
+    }
+    const token = readSessionToken(request);
+    const found = token ? await findSession(db, token, config.SESSION_IDLE_DAYS) : null;
+    if (found) {
+      request.user = found.user;
+      request.session = found.session;
+    }
   });
 
   app.setErrorHandler((error: Error & { statusCode?: number; error?: string }, request, reply) => {
@@ -120,6 +184,7 @@ export async function buildApp(
       return reply.code(500).send(body);
     }
     const body: ApiError = { error: error.error ?? error.message };
+    if (error instanceof ConfirmError) body.confirm = true;
     return reply.code(status).send(body);
   });
 
@@ -139,6 +204,7 @@ export async function buildApp(
   await gitRoutes(app, ctx);
   await databaseRoutes(app, ctx);
   await monitoringRoutes(app, ctx);
+  await securityRoutes(app, ctx);
 
   const publicDir = config.PUBLIC_DIR;
   const servePanel = publicDir !== undefined && existsSync(join(publicDir, "index.html"));
