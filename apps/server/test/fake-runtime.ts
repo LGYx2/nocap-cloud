@@ -82,8 +82,14 @@ export class FakeRuntime implements Runtime {
     if (dbIndex >= 0) this.databaseList.splice(dbIndex, 1);
   }
 
-  async logs(containerId: string) {
-    return `${containerId} listening on port 3000`;
+  /** What each container wrote, for tests that need more than one plain line. */
+  readonly output = new Map<string, string | Error>();
+
+  async logs(containerId: string, _tail?: number, since?: string) {
+    if (since) this.calls.push(`logs ${containerId} ${since}`);
+    const text = this.output.get(containerId);
+    if (text instanceof Error) throw text;
+    return text ?? `${containerId} listening on port 3000`;
   }
 
   async action(containerId: string, action: AppAction) {

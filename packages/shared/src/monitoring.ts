@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { DatabaseEngine, StackId } from "./catalog";
+import type { LogRange } from "./constants";
 
 export const MONITOR_RANGES = ["1h", "24h", "7d"] as const;
 export type MonitorRange = (typeof MONITOR_RANGES)[number];
@@ -87,3 +88,22 @@ export const alertSettingsSchema = z.object({
   ]),
 });
 export type AlertSettingsInput = z.input<typeof alertSettingsSchema>;
+
+export interface ServiceLogLine {
+  /** When the service wrote it, as an ISO date. */
+  at: string;
+  /** Id of the app or database that wrote it. */
+  service: string;
+  text: string;
+}
+
+/** What several apps and databases wrote, in one list, oldest first. */
+export interface ServiceLogs {
+  range: LogRange;
+  services: Array<Pick<MonitoredService, "id" | "kind" | "name" | "projectId">>;
+  lines: ServiceLogLine[];
+  /** True when there was more than fits, and only the newest lines are here. */
+  cut: boolean;
+  /** Names of services whose log could not be read. */
+  unread: string[];
+}

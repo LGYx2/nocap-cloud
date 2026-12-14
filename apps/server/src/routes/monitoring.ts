@@ -3,14 +3,18 @@ import type { FastifyInstance } from "fastify";
 import { incidents, metrics, settings, uptimeChecks } from "@nocap/db";
 import {
   alertSettingsSchema,
+  LOG_RANGES,
   MONITOR_RANGES,
   type AlertSettings,
   type Incident,
   type IncidentKind,
+  type LogRange,
   type MetricPoint,
   type MonitoredService,
   type MonitoringOverview,
   type MonitorRange,
+  type ServiceLogLine,
+  type ServiceLogs,
   type ServiceSeries,
 } from "@nocap/shared";
 import type { AppContext } from "../app";
@@ -48,8 +52,14 @@ const toIncident = (row: typeof incidents.$inferSelect): Incident => ({
   resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
 });
 
+/** Most lines read from one service, and most lines sent to the browser. */
+const LOG_LINES = { service: 1000, total: 2000 };
+
+/** Splits "2026-01-31T10:00:00.123456789Z GET / 200" into its time and the rest. */
+const LOG_LINE = /^(\d{4}-\d\d-\d\dT[\d:.]+Z) ?(.*)$/;
+
 export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
-  const { db, config, monitor } = ctx;
+  const { db, config, monitor, runtime } = ctx;
 
   async function series(range: MonitorRange, target?: string) {
     const { ms, bucket } = RANGES[range];
@@ -214,6 +224,55 @@ export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): P
           ? Math.round(answered.reduce((sum, c) => sum + Number(c.ms), 0) / answered.length)
           : null,
       };
+    },
+  );
+
+  // ---------------------------------------------------------------- logs
+
+  app.get<{ Querystring: { range?: string; project?: string; service?: string } }>(
+    "/api/monitoring/logs",
+    { preHandler: requireAuth },
+    async (request): Promise<ServiceLogs> => {
+      const { project, service } = request.query;
+      const range = LOG_RANGES.find((r) => r === request.query.range) ?? ("15m" satisfies LogRange);
+      const [apps, dbs] = await Promise.all([loadApplications(db, {}), loadDatabases(db, {})]);
+      const services = [
+        ...apps.map((a) => ({ ...a, kind: "app" as const })),
+        ...dbs.map((d) => ({ ...d, kind: "database" as const })),
+      ]
+        .filter((s) => !project || s.projectId === project)
+        .map(({ id, kind, name, projectId }) => ({ id, kind, name, projectId }));
+
+      const lines: ServiceLogLine[] = [];
+      const unread: string[] = [];
+      let cut = false;
+      async function read({ id, kind, name }: (typeof services)[number]) {
+        try {
+          const found =
+            kind === "app" ? await runtime.containers(id) : [await runtime.databaseContainer(id)];
+          const container = found.find((c) => c?.running) ?? found[0];
+          if (!container) return;
+          const text = await runtime.logs(container.id, LOG_LINES.service, range);
+          const own = text.split("\n").flatMap((line) => {
+            const [, at, rest] = LOG_LINE.exec(line) ?? [];
+            return at && rest?.trim() ? [{ at, service: id, text: rest }] : [];
+          });
+          if (own.length >= LOG_LINES.service) cut = true;
+          lines.push(...own);
+        } catch {
+          unread.push(name);
+        }
+      }
+      // Every log is a Docker command. A few at a time keeps a small server responsive.
+      const queue = services.filter((s) => !service || s.id === service);
+      const worker = async () => {
+        for (let next = queue.shift(); next; next = queue.shift()) await read(next);
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+
+      lines.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+      if (lines.length > LOG_LINES.total) cut = true;
+      return { range, services, lines: lines.slice(-LOG_LINES.total), cut, unread };
     },
   );
 

@@ -12,3 +12,7 @@ export const APP_NAME_MAX = 60;
 export const ENV_KEY_MAX = 128;
 export const ENV_VALUE_MAX = 8000;
 export const ENV_VARS_MAX = 200;
+
+/** How far back the logs of every service go. */
+export const LOG_RANGES = ["15m", "1h", "24h"] as const;
+export type LogRange = (typeof LOG_RANGES)[number];

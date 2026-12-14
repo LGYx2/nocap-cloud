@@ -31,6 +31,7 @@ import {
   type MetricPoint,
   type MonitoredService,
   type MonitorRange,
+  type ServiceLogs,
   type Overview,
   type Project,
   type PublicUser,
@@ -38,7 +39,12 @@ import {
   type SessionInfo,
 } from "@nocap/shared";
 import { DATABASE_ENGINES, stackFromImage, type StackId } from "@nocap/shared/catalog";
-import { PROJECT_DESCRIPTION_MAX, PROJECT_NAME_MAX } from "@nocap/shared/constants";
+import {
+  LOG_RANGES,
+  type LogRange,
+  PROJECT_DESCRIPTION_MAX,
+  PROJECT_NAME_MAX,
+} from "@nocap/shared/constants";
 
 const STORAGE_KEY = "nocap-demo-v7";
 
@@ -902,13 +908,72 @@ function containerLogs(app: DemoApp, now: number): string {
     `${new Date(now - 3600_000).toISOString()} Listening on 0.0.0.0:${app.port}`,
     `${new Date(now - 3599_000).toISOString()} Connected to the database`,
   ];
+  // Each app has its own rhythm, so their lines mix when you read them together.
+  const own = [...app.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 40;
   for (let i = 40; i >= 0; i -= 1) {
-    const at = now - i * 47_000;
-    const path = paths[(i * 7) % paths.length];
-    const ms = 3 + ((i * 13) % 40);
-    lines.push(`${new Date(at).toISOString()} GET ${path} ${i % 17 === 0 ? 404 : 200} ${ms}ms`);
+    const at = new Date(now - i * 47_000 - ((own * 7) % 45) * 1000).toISOString();
+    const k = i + own;
+    const ms = 3 + ((k * 13) % 40);
+    if (k % 23 === 9) {
+      lines.push(`${at} WARN slow query on orders, 812ms`);
+    } else if (k % 29 === 4) {
+      lines.push(`${at} ERROR payment service did not answer in 5s`);
+      lines.push(`${at} POST /api/v1/orders 502 5012ms`);
+    } else if (k % 6 === 1) {
+      lines.push(`${at} POST /api/v1/orders 201 ${ms}ms`);
+    } else {
+      const path = paths[(k * 7) % paths.length];
+      lines.push(`${at} GET ${path} ${k % 17 === 0 ? 404 : 200} ${ms}ms`);
+    }
   }
   return lines.join("\n");
+}
+
+const LOG_RANGE_MS: Record<LogRange, number> = {
+  "15m": 900_000,
+  "1h": 3_600_000,
+  "24h": 86_400_000,
+};
+
+function serviceLogs(state: DemoState, query: URLSearchParams, now: number): ServiceLogs {
+  const range = LOG_RANGES.find((r) => r === query.get("range")) ?? "15m";
+  const project = query.get("project");
+  const inProject = (s: { projectId: string }) => !project || s.projectId === project;
+  const since = new Date(now - LOG_RANGE_MS[range]).toISOString();
+  const sources = [
+    ...newest(state.apps)
+      .filter(inProject)
+      .map((a) => ({
+        of: { id: a.id, kind: "app" as const, name: a.name, projectId: a.projectId },
+        text: a.status === "running" ? containerLogs(a, now) : "",
+      })),
+    ...newest(state.databases)
+      .filter(inProject)
+      .map((d) => ({
+        of: { id: d.id, kind: "database" as const, name: d.name, projectId: d.projectId },
+        text: d.status === "running" ? databaseLogs(d, now) : "",
+      })),
+  ];
+  const only = query.get("service");
+  return {
+    range,
+    services: sources.map((s) => s.of),
+    lines: sources
+      .filter((s) => !only || s.of.id === only)
+      .flatMap((s) =>
+        s.text
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => {
+            const space = line.indexOf(" ");
+            return { at: line.slice(0, space), service: s.of.id, text: line.slice(space + 1) };
+          }),
+      )
+      .filter((line) => line.at >= since)
+      .sort((a, b) => a.at.localeCompare(b.at)),
+    cut: false,
+    unread: [],
+  };
 }
 
 // ---------------------------------------------------------------- monitoring
@@ -1337,6 +1402,7 @@ export function handle(
   }
 
   // ---- monitoring
+  if (route === "GET /api/monitoring/logs") return ok(serviceLogs(state, query, now));
   if (route === "GET /api/monitoring") {
     const range = readRange(query.get("range"));
     return ok({

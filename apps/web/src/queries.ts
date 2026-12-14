@@ -11,7 +11,9 @@ import type {
   ManagedDatabase,
   AlertSettings,
   MonitoringOverview,
+  LogRange,
   MonitorRange,
+  ServiceLogs,
   ServiceSeries,
   GitProvider,
   GitRepo,
@@ -226,6 +228,22 @@ export const serviceSeriesQuery = (id: string, range: MonitorRange) =>
     queryFn: () => api<ServiceSeries>(`/api/monitoring/services/${id}?range=${range}`),
     refetchInterval: 60_000,
     placeholderData: (previous: ServiceSeries | undefined) => previous,
+  });
+
+/** Reading logs costs the server a Docker command per service, so it asks twice a minute. */
+export const serviceLogsQuery = (filter: { range: LogRange; project?: string; service?: string }) =>
+  queryOptions({
+    queryKey: ["monitoring", "logs", filter] as const,
+    queryFn: () => {
+      const query = new URLSearchParams({ range: filter.range });
+      if (filter.project) query.set("project", filter.project);
+      if (filter.service) query.set("service", filter.service);
+      return api<ServiceLogs>(`/api/monitoring/logs?${query}`);
+    },
+    refetchInterval: 30_000,
+    // Keeps the lines on screen while another time or service loads, but not another project's.
+    placeholderData: (previous: ServiceLogs | undefined, query) =>
+      query?.queryKey[2].project === filter.project ? previous : undefined,
   });
 
 export const alertSettingsQuery = queryOptions({

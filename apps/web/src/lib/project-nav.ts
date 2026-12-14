@@ -2,6 +2,9 @@
 export type ProjectSection =
   "services" | "deployments" | "domains" | "databases" | "monitoring" | "settings";
 
+/** Monitoring has pages of its own, and switching project stays on the same one. */
+export const isLogsPage = (path: string) => path === "/monitoring/logs";
+
 /** Which item of the project's menu an address belongs to. */
 export function projectSection(path: string): ProjectSection {
   if (path.startsWith("/deployments")) return "deployments";

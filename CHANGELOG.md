@@ -55,6 +55,8 @@ All notable changes to this project are documented here. The format follows
 - Theme switch in the sidebar and in Settings. The panel follows the system until you pick one.
 - Log colors tell reads, changes, slow answers and failures apart, and a menu keeps only the lines
   with warnings or errors.
+- Monitoring has a Logs page: what every app and database wrote, in one list, by project, service,
+  time, level and search.
 
 ### Security
 

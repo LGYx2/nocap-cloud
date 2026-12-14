@@ -18,6 +18,28 @@ const TOKEN_CLASS: Record<TokenKind, string> = {
   string: "text-term-string",
 };
 
+/** One colored line, with the search matches marked. */
+export function LogText({ tokens, query }: { tokens: Token[]; query: RegExp | null }) {
+  return tokens.map((token, i) => (
+    <span key={i} className={token.kind ? TOKEN_CLASS[token.kind] : undefined}>
+      {marked(token.text, query)}
+    </span>
+  ));
+}
+
+export function downloadLog(title: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${title.replace(/[^\w.-]+/g, "-").toLowerCase()}.log`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Finds what was typed in a search field, or null when it is empty. */
+export const searchPattern = (search: string) =>
+  search.trim() ? new RegExp(`(${escape(search.trim())})`, "gi") : null;
+
 /** Which lines each choice in the log's level menu keeps. */
 const LEVELS = {
   all: ["plain", "step", "step-failed", "step-done", "warn", "error"],
@@ -49,13 +71,7 @@ function Row({ line, query }: { line: LogLine; query: RegExp | null }) {
     <div data-line={line.n} data-kind={line.kind} className="term-row">
       <span className="term-n" data-n={line.n} aria-hidden="true" />
       <span className="min-w-0 flex-1 pr-4 break-words whitespace-pre-wrap">
-        {line.tokens.length === 0
-          ? " "
-          : line.tokens.map((token: Token, i) => (
-              <span key={i} className={token.kind ? TOKEN_CLASS[token.kind] : undefined}>
-                {marked(token.text, query)}
-              </span>
-            ))}
+        {line.tokens.length === 0 ? " " : <LogText tokens={line.tokens} query={query} />}
       </span>
     </div>
   );
@@ -123,10 +139,7 @@ export function Terminal({
   const [copied, setCopied] = useState(false);
 
   const log = useMemo(() => parseLog(text, live), [text, live]);
-  const query = useMemo(
-    () => (search.trim() ? new RegExp(`(${escape(search.trim())})`, "gi") : null),
-    [search],
-  );
+  const query = useMemo(() => searchPattern(search), [search]);
   // Once a build failed, the steps that passed fold away so the error is what you see.
   const failedBuild = !live && log.result?.kind === "failed";
   const isOpen = (section: Section, index: number) =>
@@ -166,15 +179,6 @@ export function Terminal({
       .flatMap((s) => s.lines)
       .filter((l) => LEVELS[level].includes(l.kind) && l.text.toLowerCase().includes(needle));
   }, [log, search, level]);
-
-  function download() {
-    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${title.replace(/[^\w.-]+/g, "-").toLowerCase()}.log`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
 
   return (
     <div className="overflow-hidden rounded-xl border border-term-line bg-terminal font-mono text-[12.5px] text-term-fg">
@@ -264,7 +268,11 @@ export function Terminal({
           {copied ? <CheckIcon className="size-3.5" /> : null}
           {copied ? "Copied" : "Copy"}
         </HeaderButton>
-        <HeaderButton label="Download the log" disabled={!text} onClick={download}>
+        <HeaderButton
+          label="Download the log"
+          disabled={!text}
+          onClick={() => downloadLog(title, text)}
+        >
           <DownloadIcon className="size-3.5" />
         </HeaderButton>
       </div>

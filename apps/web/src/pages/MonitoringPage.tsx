@@ -8,6 +8,7 @@ import { LineChart, Sparkline } from "../components/chart";
 import { AlertIcon, BoxIcon, CheckIcon } from "../components/icons";
 import { ChartCard, percent, RangePicker } from "../components/metrics";
 import { Panel } from "../components/panel";
+import { MonitoringTabs } from "../components/monitoring-tabs";
 import { ProjectFilter } from "../components/project-filter";
 import { StatusText } from "../components/status";
 import { Alert, Button, cn, Field } from "../components/ui";
@@ -49,6 +50,7 @@ export function MonitoringPage() {
         </>
       }
     >
+      <MonitoringTabs project={project} />
       {error ? (
         <Alert>{error.message}</Alert>
       ) : isPending || !data ? (

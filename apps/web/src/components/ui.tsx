@@ -15,25 +15,22 @@ export const buttonLink = `${BUTTON} border border-input bg-card hover:bg-accent
 export const selectClass =
   "h-9 min-w-0 rounded-lg border border-input bg-card px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
-/** One choice in a row of filters. The chosen one is dark. */
+/** The look of one choice in a row. The chosen one is dark. */
+export const filterClass = (active: boolean) =>
+  cn(
+    "h-9 rounded-lg border px-3.5 text-sm font-medium whitespace-nowrap tabular-nums transition-colors",
+    active
+      ? "border-primary bg-primary text-primary-foreground"
+      : "border-input bg-card hover:bg-accent",
+  );
+
+/** One choice in a row of filters. */
 export function FilterButton({
   active,
   className,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { active: boolean }) {
-  return (
-    <button
-      type="button"
-      className={cn(
-        "h-9 rounded-lg border px-3.5 text-sm font-medium whitespace-nowrap tabular-nums transition-colors",
-        active
-          ? "border-primary bg-primary text-primary-foreground"
-          : "border-input bg-card hover:bg-accent",
-        className,
-      )}
-      {...props}
-    />
-  );
+  return <button type="button" className={cn(filterClass(active), className)} {...props} />;
 }
 
 export function Button({

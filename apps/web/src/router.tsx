@@ -32,6 +32,10 @@ const page = {
   databases: lazyRouteComponent(() => import("./pages/DatabasesPage"), "DatabasesPage"),
   database: lazyRouteComponent(() => import("./pages/DatabasePage"), "DatabasePage"),
   monitoring: lazyRouteComponent(() => import("./pages/MonitoringPage"), "MonitoringPage"),
+  monitoringLogs: lazyRouteComponent(
+    () => import("./pages/MonitoringLogsPage"),
+    "MonitoringLogsPage",
+  ),
   git: lazyRouteComponent(() => import("./pages/GitPage"), "GitPage"),
   security: lazyRouteComponent(() => import("./pages/SecurityPage"), "SecurityPage"),
   activity: lazyRouteComponent(() => import("./pages/ActivityPage"), "ActivityPage"),
@@ -199,6 +203,13 @@ const monitoringRoute = createRoute({
   component: page.monitoring,
 });
 
+const monitoringLogsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/monitoring/logs",
+  validateSearch: projectFilter,
+  component: page.monitoringLogs,
+});
+
 const gitRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/git",
@@ -254,6 +265,7 @@ export const router = createRouter({
       databasesRoute,
       databaseRoute,
       monitoringRoute,
+      monitoringLogsRoute,
       gitRoute,
       securityRoute,
       activityRoute,

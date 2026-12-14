@@ -73,7 +73,8 @@ export interface Runtime {
   isRunning(containerId: string): Promise<boolean>;
   containers(appId: string): Promise<AppContainer[]>;
   remove(containerId: string): Promise<void>;
-  logs(containerId: string, tail: number): Promise<string>;
+  /** The newest lines of a container, each with its time. `since` is a duration like "15m". */
+  logs(containerId: string, tail: number, since?: string): Promise<string>;
   action(containerId: string, action: AppAction): Promise<void>;
   /** Runs a command to completion in a throwaway container (release commands). */
   runOnce(options: ReleaseOptions, log: LogLine): Promise<void>;
@@ -88,6 +89,18 @@ export interface Runtime {
   rejoinNetworks(): Promise<void>;
   /** CPU and memory of running Nocap containers. */
   stats(): Promise<ContainerStats[]>;
+}
+
+/** Codes that color text in a terminal. In the panel they would show up as odd characters. */
+const COLOR_CODES = new RegExp(String.raw`\u001b\[[0-9;?]*[A-Za-z]`, "g");
+
+/** Output and errors arrive as two streams. The time Docker puts first puts them back in order. */
+export function inOrder(lines: string[]): string[] {
+  const time = (line: string) => line.split(" ", 1)[0] ?? "";
+  return lines
+    .map((line) => ({ line, at: time(line) }))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    .map(({ line }) => line);
 }
 
 /** Turns "45.2MiB" or "1.1GB" into bytes. */
@@ -222,6 +235,23 @@ export class CommandError extends Error {
 }
 
 /** Runs a command without a shell. Streams its output to `log` and returns stdout. */
+/** Cuts output into lines. A chunk can end in the middle of one: the rest waits for the next. */
+export function lineReader(log?: LogLine) {
+  let rest = "";
+  return {
+    write(text: string) {
+      if (!log) return;
+      const lines = (rest + text).split(/\r?\n/);
+      rest = lines.pop() ?? "";
+      for (const line of lines) if (line) log(line);
+    },
+    end() {
+      if (rest) log?.(rest);
+      rest = "";
+    },
+  };
+}
+
 function exec(command: string, args: string[], options: ExecOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -231,18 +261,20 @@ function exec(command: string, args: string[], options: ExecOptions = {}): Promi
     });
     let stdout = "";
     let tail = "";
-    const onData = (chunk: Buffer, isStdout: boolean) => {
-      const text = chunk.toString("utf8");
-      if (isStdout) stdout += text;
+    const lines = { stdout: lineReader(options.log), stderr: lineReader(options.log) };
+    const onData = (text: string, stream: "stdout" | "stderr") => {
+      if (stream === "stdout") stdout += text;
       tail = (tail + text).slice(-4000);
-      if (options.log) for (const line of text.split(/\r?\n/)) if (line) options.log(line);
+      lines[stream].write(text);
     };
-    child.stdout.on("data", (chunk: Buffer) => onData(chunk, true));
-    child.stderr.on("data", (chunk: Buffer) => onData(chunk, false));
+    child.stdout.setEncoding("utf8").on("data", (text: string) => onData(text, "stdout"));
+    child.stderr.setEncoding("utf8").on("data", (text: string) => onData(text, "stderr"));
     child.on("error", (err) =>
       reject(new CommandError(`Could not run ${command}: ${err.message}`, tail)),
     );
     child.on("close", (code) => {
+      lines.stdout.end();
+      lines.stderr.end();
       if (code === 0) resolve(stdout);
       else reject(new CommandError(`${args[0] ?? command} failed (exit code ${code})`, tail));
     });
@@ -391,13 +423,14 @@ export class DockerCliRuntime implements Runtime {
     await exec(this.docker, ["rm", "--force", containerId]);
   }
 
-  async logs(containerId: string, tail: number) {
-    // Container output goes to both streams; collect both in order.
+  async logs(containerId: string, tail: number, since?: string) {
+    const args = ["logs", "--tail", String(tail), "--timestamps"];
+    if (since) args.push("--since", since);
     const lines: string[] = [];
-    await exec(this.docker, ["logs", "--tail", String(tail), "--timestamps", containerId], {
-      log: (line) => lines.push(line),
+    await exec(this.docker, [...args, containerId], {
+      log: (line) => lines.push(line.replace(COLOR_CODES, "")),
     });
-    return lines.join("\n");
+    return inOrder(lines).join("\n");
   }
 
   async action(containerId: string, action: AppAction) {
