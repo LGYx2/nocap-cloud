@@ -50,6 +50,13 @@
       "when": 1797208168082,
       "tag": "0006_app_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797259997346,
+      "tag": "0007_monitoring_rules",
+      "breakpoints": true
     }
   ]
 }

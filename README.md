@@ -125,8 +125,12 @@ there and are kept for 7 days, so monitoring adds no containers.
   incidents of the last 30 days. Each app has a **Metrics** tab with its own charts.
 - **Incidents** open when an app misses two checks in a row, a deployment fails, or memory or
   disk is almost full. They close on their own when things are back to normal.
-- **Alerts:** paste a Slack or Discord webhook (or any https address) under **Monitoring →
-  Alerts** to get a message when an incident opens or closes.
+- **Uptime** shows 30 days of checks for each app, checks addresses on other servers, and says
+  how long each certificate is still valid.
+- **Logs** of every app and database are kept for 7 days, also after a new deployment.
+- **Alerts** go to Slack, Discord, Telegram or any https webhook. Rules say what is worth a
+  message: an app that stops answering, a failed deployment, disk, memory, CPU or a word in the
+  log, for the whole server, one project or one app.
 
 ## Security
 

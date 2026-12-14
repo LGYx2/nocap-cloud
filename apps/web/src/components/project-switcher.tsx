@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, linkOptions, useNavigate, useRouterState } from "@tanstack/react-router";
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
-import { isLogsPage, projectSection, type ProjectSection } from "../lib/project-nav";
+import { monitoringPage, projectSection, type ProjectSection } from "../lib/project-nav";
 import { applicationQuery, databaseQuery, projectsQuery } from "../queries";
 import { Dialog } from "./dialog";
 import { CheckIcon, ChevronsIcon, FolderIcon, PlusIcon } from "./icons";
@@ -86,12 +86,12 @@ export function ProjectSwitcher() {
   const button = useRef<HTMLButtonElement>(null);
   const project = current === "loading" ? null : current;
   const section = projectSection(path);
-  const logs = isLogsPage(path);
-  const everything = logs
-    ? "/monitoring/logs"
-    : section === "deployments" || section === "databases" || section === "monitoring"
+  const monitoring = monitoringPage(path);
+  const everything =
+    monitoring ??
+    (section === "deployments" || section === "databases" || section === "monitoring"
       ? (`/${section}` as const)
-      : "/projects";
+      : "/projects");
 
   useEffect(() => {
     if (!open) return;
@@ -134,8 +134,8 @@ export function ProjectSwitcher() {
             {projects.map((p) => (
               <li key={p.id}>
                 <Link
-                  {...(logs
-                    ? linkOptions({ to: "/monitoring/logs", search: { project: p.id } })
+                  {...(monitoring
+                    ? linkOptions({ to: monitoring, search: { project: p.id } })
                     : projectLink(p.id, section))}
                   onClick={() => setOpen(false)}
                   className={cn(item, p.id === project?.id && "font-semibold")}

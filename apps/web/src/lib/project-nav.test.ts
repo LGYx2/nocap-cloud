@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mainSection, projectSection } from "./project-nav";
+import { mainSection, monitoringPage, projectSection } from "./project-nav";
 
 describe("menu items", () => {
   it("finds the item of a project page", () => {
@@ -9,6 +9,12 @@ describe("menu items", () => {
     expect(projectSection("/projects/1/settings")).toBe("settings");
     expect(projectSection("/databases/1")).toBe("databases");
     expect(projectSection("/monitoring")).toBe("monitoring");
+  });
+
+  it("stays on the same page of Monitoring when the project changes", () => {
+    expect(monitoringPage("/monitoring/alerts")).toBe("/monitoring/alerts");
+    expect(monitoringPage("/monitoring/incidents/1")).toBeUndefined();
+    expect(monitoringPage("/databases")).toBeUndefined();
   });
 
   it("finds the item of the main menu", () => {

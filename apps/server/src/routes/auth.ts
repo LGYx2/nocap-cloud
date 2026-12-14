@@ -107,13 +107,14 @@ export async function authRoutes(app: FastifyInstance, ctx: AppContext): Promise
     );
     if (newDevice) {
       // Not awaited: a slow webhook must not hold up the sign-in.
-      monitor
-        .alert(
-          `New sign-in to ${user.email} from ${device} (${request.ip}). ` +
+      monitor.alerts
+        .everywhere({
+          text:
+            `New sign-in to ${user.email} from ${device} (${request.ip}). ` +
             "If it was not you, change the password and sign out the other sessions.",
-          "new_device",
-          "event",
-        )
+          event: "new_device",
+          state: "event",
+        })
         .catch((err: unknown) => request.log.error({ err }, "new device alert failed"));
     }
     return { user };

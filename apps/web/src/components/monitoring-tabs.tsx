@@ -8,7 +8,9 @@ export function MonitoringTabs({ project }: { project?: string }) {
       {(
         [
           ["/monitoring", "Overview"],
+          ["/monitoring/uptime", "Uptime"],
           ["/monitoring/logs", "Logs"],
+          ["/monitoring/alerts", "Alerts"],
         ] as const
       ).map(([to, label]) => (
         <Link

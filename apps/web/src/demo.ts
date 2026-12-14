@@ -40,6 +40,7 @@ import {
 } from "@nocap/shared";
 import { DATABASE_ENGINES, stackFromImage, type StackId } from "@nocap/shared/catalog";
 import { logLevel } from "@nocap/shared/log-level";
+import { type DemoWatch, seedWatch, watchRoutes } from "./demo-monitoring";
 import {
   LOG_RANGES,
   type LogRange,
@@ -47,7 +48,7 @@ import {
   PROJECT_NAME_MAX,
 } from "@nocap/shared/constants";
 
-const STORAGE_KEY = "nocap-demo-v7";
+const STORAGE_KEY = "nocap-demo-v8";
 
 const DEMO_GITHUB: GitProvider = {
   id: "9a000000-0000-4000-8000-000000000001",
@@ -112,8 +113,7 @@ export interface DemoState {
   databases: DemoDatabase[];
   links: DemoLink[];
   incidents: Incident[];
-  /** Host of the alert webhook, when one is set. */
-  alertHost: string | null;
+  watch: DemoWatch;
   domains: Domain[];
   env: Record<string, Array<{ key: string; value: string }>>;
   providers: GitProvider[];
@@ -188,6 +188,7 @@ export function seedState(now = Date.now()): DemoState {
     dockerfilePath: "Dockerfile",
     image: source === "image" ? where : null,
     port,
+    healthPath: name === "API server" ? "/health" : "/",
     releaseCommand: null,
     memoryMb: null,
     cpus: null,
@@ -446,7 +447,7 @@ export function seedState(now = Date.now()): DemoState {
     databases,
     links,
     incidents,
-    alertHost: null,
+    watch: seedWatch(apps, now),
     domains,
     providers: [DEMO_GITHUB],
     panelUrl: "https://panel.meridian.dev",
@@ -1132,7 +1133,9 @@ const ID = "/[^/]+$";
 const CONFIRM_ONCE = [
   new RegExp(`^DELETE /api/(projects|applications|databases|git-providers|security/passkeys)${ID}`),
   /^PATCH \/api\/settings$/,
-  /^PUT \/api\/(monitoring\/alerts|security\/(password|access))$/,
+  /^POST \/api\/monitoring\/channels$/,
+  new RegExp(`^DELETE /api/monitoring/channels${ID}`),
+  /^PUT \/api\/security\/(password|access)$/,
   /^(POST|DELETE) \/api\/security\/totp$/,
   /^POST \/api\/security\/(passkeys\/options|recovery-codes)$/,
 ];
@@ -1453,22 +1456,8 @@ export function handle(
       responseMs: service.responseMs,
     });
   }
-  if (route === "GET /api/monitoring/alerts")
-    return ok({ alerts: { webhookHost: state.alertHost } });
-  if (route === "PUT /api/monitoring/alerts") {
-    const value = String(body?.webhookUrl ?? "").trim();
-    if (value && !/^https:\/\/[a-z0-9.-]+(:\d+)?\/\S*$/i.test(value)) {
-      return fail(400, "Check the highlighted fields", {
-        webhookUrl: "Use an https:// webhook address",
-      });
-    }
-    state.alertHost = value ? new URL(value).host : null;
-    return ok({ alerts: { webhookHost: state.alertHost } });
-  }
-  if (route === "POST /api/monitoring/alerts/test") {
-    // The demo never calls out: it only pretends the message went through.
-    return state.alertHost ? ok({ sent: true }) : fail(409, "Save a webhook address first.");
-  }
+  const watched = watchRoutes(state, route, query, body, now, newId);
+  if (watched) return watched as ReturnType<typeof ok>;
 
   // ---- databases
   if (route === "GET /api/databases") {
@@ -1622,6 +1611,7 @@ export function handle(
           dockerfilePath: input.source === "git" ? input.dockerfilePath : "Dockerfile",
           image: input.source === "image" ? input.image : null,
           port: input.port,
+          healthPath: "/",
           releaseCommand: null,
           memoryMb: null,
           cpus: null,

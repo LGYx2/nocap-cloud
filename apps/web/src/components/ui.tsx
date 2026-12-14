@@ -1,4 +1,9 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  SelectHTMLAttributes,
+  ReactNode,
+} from "react";
 import { useId } from "react";
 
 export function cn(...classes: Array<string | false | null | undefined>): string {
@@ -89,6 +94,25 @@ export function Field({ label, hint, error, className, ...props }: FieldProps) {
           {hint}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
+  label: string;
+}
+
+/** A labelled dropdown, to stand beside a Field. */
+export function Select({ label, className, children, ...props }: SelectProps) {
+  const id = useId();
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-2", className)}>
+      <label htmlFor={id} className="text-sm leading-none font-medium">
+        {label}
+      </label>
+      <select id={id} className={cn(selectClass, "w-full disabled:opacity-60")} {...props}>
+        {children}
+      </select>
     </div>
   );
 }

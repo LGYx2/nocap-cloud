@@ -57,6 +57,11 @@ All notable changes to this project are documented here. The format follows
   with warnings or errors.
 - Monitoring has a Logs page: what every app and database wrote, in one list, by project, service,
   time, level and search. Logs are kept for 7 days, also when a deployment replaces the container.
+- Uptime page: 30 days of checks for every app, one bar a day, the page Nocap asks each app for,
+  checks of addresses on other servers, and how long each certificate is still valid.
+- Alerts page: rules for apps that stop answering, failed deployments, disk, memory, CPU and words
+  in the log, for the whole server, a project or one app. Alerts go to Slack, Discord, Telegram or
+  any webhook, with quiet hours at night. A webhook saved before keeps working.
 - Containers keep at most 60 MB of log each, so an app that writes a lot cannot fill the disk.
 
 ### Security

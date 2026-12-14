@@ -80,6 +80,12 @@ export const applicationUpdateSchema = z.object({
   dockerfilePath: dockerfilePath.optional(),
   image: image.optional(),
   port: port.optional(),
+  healthPath: z
+    .string()
+    .trim()
+    .max(200)
+    .regex(/^\/(?!\/)[^\s#]*$/, { error: "A path in the app, like /health" })
+    .optional(),
   autoDeploy: z.boolean().optional(),
   /** Empty clears it. */
   releaseCommand: z
@@ -119,6 +125,8 @@ export interface Application {
   dockerfilePath: string;
   image: string | null;
   port: number;
+  /** The page asked for once a minute to see if the app answers. */
+  healthPath: string;
   /** Runs in the new version before traffic moves to it, for migrations. */
   releaseCommand: string | null;
   /** Limits for its container, or null for none. */

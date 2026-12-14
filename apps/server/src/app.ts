@@ -15,6 +15,7 @@ import { setUpAudit } from "./audit";
 import { AccessList } from "./auth/access";
 import { PasskeyService } from "./auth/passkeys";
 import { findSession, readSessionToken, type SessionState } from "./auth/sessions";
+import { Certificates } from "./certificates";
 import type { Config } from "./config";
 import { DatabaseService } from "./databases";
 import { Deployer } from "./deployer";
@@ -22,6 +23,7 @@ import { GitService } from "./git";
 import { ConfirmError } from "./http";
 import { LogStore } from "./log-store";
 import { Monitor } from "./monitor";
+import { alertRoutes } from "./routes/alerts";
 import { applicationRoutes } from "./routes/applications";
 import { authRoutes } from "./routes/auth";
 import { databaseRoutes } from "./routes/databases";
@@ -30,6 +32,7 @@ import { monitoringRoutes } from "./routes/monitoring";
 import { overviewRoutes } from "./routes/overview";
 import { projectRoutes } from "./routes/projects";
 import { securityRoutes } from "./routes/security";
+import { uptimeRoutes } from "./routes/uptime";
 import { DockerCliRuntime, type Runtime } from "./runtime";
 
 declare module "fastify" {
@@ -53,6 +56,7 @@ export interface AppContext {
   databases: DatabaseService;
   monitor: Monitor;
   logs: LogStore;
+  certificates: Certificates;
   passkeys: PasskeyService;
   access: AccessList;
 }
@@ -67,6 +71,7 @@ export interface AppOptions {
   databases?: DatabaseService;
   monitor?: Monitor;
   logs?: LogStore;
+  certificates?: Certificates;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -131,6 +136,7 @@ export async function buildApp(
     databases,
     monitor,
     logs,
+    certificates: options.certificates ?? new Certificates(),
     passkeys,
     access,
   };
@@ -210,6 +216,8 @@ export async function buildApp(
   await gitRoutes(app, ctx);
   await databaseRoutes(app, ctx);
   await monitoringRoutes(app, ctx);
+  await uptimeRoutes(app, ctx);
+  await alertRoutes(app, ctx);
   await securityRoutes(app, ctx);
 
   const publicDir = config.PUBLIC_DIR;

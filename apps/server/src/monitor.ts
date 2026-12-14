@@ -1,21 +1,24 @@
 // Monitoring without extra containers: once a minute Nocap reads CPU and memory of the server
 // and of every service, asks each running app for an answer on its port, and writes one small
 // row each to Postgres. Rows older than 7 days are deleted. Incidents (an app stopped
-// answering, a deploy failed, the server is full) are recorded and sent to the alert webhook.
-import { and, eq, gt, inArray, isNotNull, isNull, lt } from "drizzle-orm";
+// answering, a deploy failed, the server is full) are recorded, and the alert rules decide which
+// of them become a message.
+import { and, eq, gt, inArray, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
 import {
+  addressChecks,
   applications,
   databases,
   deployments,
   incidents,
   metrics,
-  settings,
   uptimeChecks,
+  uptimeDays,
   type Database,
 } from "@nocap/db";
-import type { IncidentKind, ServerStats } from "@nocap/shared";
+import type { AlertRuleKind, IncidentKind, ServerStats } from "@nocap/shared";
+import { UPTIME_DAYS } from "@nocap/shared";
+import { Alerts, type AlertRule, type SendAlert } from "./alerts";
 import type { Config } from "./config";
-import { SecretBox } from "./crypto";
 import type { LogStore } from "./log-store";
 import { short, type Runtime } from "./runtime";
 import { serverStats } from "./server-stats";
@@ -26,7 +29,6 @@ export interface CheckResult {
   ms: number | null;
 }
 export type HttpCheck = (url: string) => Promise<CheckResult>;
-export type SendAlert = (url: string, body: Record<string, unknown>) => Promise<void>;
 
 interface Logger {
   error: (obj: unknown, msg?: string) => void;
@@ -43,13 +45,36 @@ export interface MonitorOptions {
   stats?: () => Promise<ServerStats>;
 }
 
-export const ALERT_WEBHOOK_KEY = "alert_webhook";
 const KEEP_METRICS_DAYS = 7;
 const KEEP_INCIDENTS_DAYS = 30;
 /** Failed checks in a row before an app counts as down, so one slow answer is not an alert. */
 const DOWN_AFTER = 2;
-const MEMORY_HIGH = 0.92;
-const DISK_HIGH = 0.9;
+/** After a line in a log sent an alert, the same rule stays silent for this long. */
+const LOG_LINE_PAUSE_MS = 10 * 60_000;
+const DAY = 86_400_000;
+
+/** The UTC day of a moment, like "2026-01-31". */
+export const dayOf = (date: Date) => date.toISOString().slice(0, 10);
+
+interface AppRow {
+  id: string;
+  name: string;
+  projectId: string;
+  port: number | null;
+  healthPath: string;
+  status: string;
+}
+
+/** What an incident is about, to find the rules that care. */
+interface Subject {
+  id: string | null;
+  projectId: string | null;
+}
+
+/** Does this rule watch this app, or this server when both are null? */
+const watches = (rule: AlertRule, subject: Subject) =>
+  (!rule.projectId || rule.projectId === subject.projectId) &&
+  (!rule.applicationId || rule.applicationId === subject.id);
 
 /** Any answer below 500 means the app is up; a 404 on "/" is still an app that answers. */
 const httpCheck: HttpCheck = async (url) => {
@@ -67,15 +92,6 @@ const httpCheck: HttpCheck = async (url) => {
   }
 };
 
-const postJson: SendAlert = async (url, body) => {
-  await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(5000),
-  });
-};
-
 export class Monitor {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy = false;
@@ -83,11 +99,14 @@ export class Monitor {
   private since = new Date();
   private readonly failures = new Map<string, number>();
   private readonly check: HttpCheck;
-  private readonly send: SendAlert;
+  /** When each outside address was last checked. */
+  private readonly checked = new Map<string, number>();
+  private logsSince = new Date();
+  readonly alerts: Alerts;
 
   constructor(private readonly options: MonitorOptions) {
     this.check = options.check ?? httpCheck;
-    this.send = options.send ?? postJson;
+    this.alerts = new Alerts(options.db, options.config, options.log, options.send);
   }
 
   start(intervalMs = 60_000): void {
@@ -119,18 +138,22 @@ export class Monitor {
   private async sample(now: Date): Promise<void> {
     const { db, config, runtime } = this.options;
     await runtime.rejoinNetworks().catch(() => undefined);
-    const [server, stats, apps, dbs] = await Promise.all([
+    const [server, stats, apps, dbs, addresses, rules] = await Promise.all([
       (this.options.stats ?? (() => serverStats(config.DATA_DIR)))(),
       runtime.stats().catch(() => null),
       db
         .select({
           id: applications.id,
           name: applications.name,
+          projectId: applications.projectId,
           port: applications.port,
+          healthPath: applications.healthPath,
           status: applications.status,
         })
         .from(applications),
       db.select({ id: databases.id }).from(databases),
+      db.select().from(addressChecks),
+      this.alerts.rules(),
     ]);
 
     const rows = [
@@ -159,25 +182,26 @@ export class Monitor {
     await db.insert(metrics).values(rows);
 
     // Without Docker nothing can answer, and that is not the apps' fault.
-    if (stats) await this.checkApps(apps, now);
+    if (stats) await this.checkApps(apps, rules, now);
+    await this.checkAddresses(addresses, rules, now);
     await this.options.logs?.collect([
       ...apps.map(({ id }) => ({ id, kind: "app" as const })),
       ...dbs.map(({ id }) => ({ id, kind: "database" as const })),
     ]);
-    await this.failedDeployments(now);
-    await this.serverLimits(server, now);
+    await this.logLines(apps, rules, now);
+    await this.failedDeployments(rules, now);
+    await this.limits(server, apps, rules, now);
   }
 
-  private async checkApps(
-    apps: Array<{ id: string; name: string; port: number | null; status: string }>,
-    now: Date,
-  ): Promise<void> {
+  private async checkApps(apps: AppRow[], rules: AlertRule[], now: Date): Promise<void> {
     const { db } = this.options;
     const running = apps.filter((app) => app.status === "running");
     const results = await Promise.all(
       running.map(async (app) => ({
         app,
-        result: await this.check(`http://nocap-${short(app.id)}:${app.port ?? 3000}/`),
+        result: await this.check(
+          `http://nocap-${short(app.id)}:${app.port ?? 3000}${app.healthPath}`,
+        ),
       })),
     );
     if (results.length > 0) {
@@ -191,40 +215,119 @@ export class Monitor {
         })),
       );
     }
+    await this.answers(
+      "app_down",
+      results.map(({ app, result }) => ({
+        id: app.id,
+        projectId: app.projectId,
+        name: app.name,
+        where: `on port ${app.port ?? 3000}`,
+        result,
+      })),
+      // An app someone stopped or deleted is not "down" any more.
+      running.map((app) => app.id),
+      rules,
+      now,
+    );
+  }
+
+  private async checkAddresses(
+    all: Array<typeof addressChecks.$inferSelect>,
+    rules: AlertRule[],
+    now: Date,
+  ): Promise<void> {
+    // Half a minute of room, because rounds do not start exactly a minute apart.
+    const due = all.filter(
+      (c) => now.getTime() - (this.checked.get(c.id) ?? 0) >= c.everyMinutes * 60_000 - 30_000,
+    );
+    const results = await Promise.all(
+      due.map(async (c) => {
+        this.checked.set(c.id, now.getTime());
+        return {
+          id: c.id,
+          projectId: c.projectId,
+          name: c.url.replace(/^https?:\/\//, ""),
+          where: "",
+          result: await this.check(c.url),
+        };
+      }),
+    );
+    await this.answers(
+      "address_down",
+      results,
+      all.map((c) => c.id),
+      rules,
+      now,
+    );
+  }
+
+  /** Counts the answers of a round, and opens and closes incidents from them. */
+  private async answers(
+    kind: "app_down" | "address_down",
+    results: Array<Subject & { id: string; name: string; where: string; result: CheckResult }>,
+    existing: string[],
+    rules: AlertRule[],
+    now: Date,
+  ): Promise<void> {
+    const { db } = this.options;
+    if (results.length > 0) {
+      await db
+        .insert(uptimeDays)
+        .values(
+          results.map(({ id, result }) => ({
+            day: dayOf(now),
+            target: id,
+            total: 1,
+            failed: result.ok ? 0 : 1,
+            msSum: result.ok ? (result.ms ?? 0) : 0,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [uptimeDays.target, uptimeDays.day],
+          set: {
+            total: sql`${uptimeDays.total} + 1`,
+            failed: sql`${uptimeDays.failed} + excluded.failed`,
+            msSum: sql`${uptimeDays.msSum} + excluded.ms_sum`,
+          },
+        });
+    }
 
     const open = await db
       .select({ id: incidents.id, targetId: incidents.targetId })
       .from(incidents)
-      .where(and(eq(incidents.kind, "app_down"), isNull(incidents.resolvedAt)));
-    const openFor = (appId: string) => open.find((incident) => incident.targetId === appId);
+      .where(and(eq(incidents.kind, kind), isNull(incidents.resolvedAt)));
 
-    for (const { app, result } of results) {
+    for (const { id, projectId, name, where, result } of results) {
+      const subject = { id, projectId };
+      const incident = open.find((row) => row.targetId === id);
       if (result.ok) {
-        this.failures.delete(app.id);
-        const incident = openFor(app.id);
-        if (incident) await this.resolve(incident.id, `${app.name} is answering again.`, now);
+        this.failures.delete(id);
+        if (incident) {
+          await this.resolve(incident.id, `${name} is answering again.`, rules, subject, now);
+        }
         continue;
       }
-      const count = (this.failures.get(app.id) ?? 0) + 1;
-      this.failures.set(app.id, count);
-      if (count >= DOWN_AFTER && !openFor(app.id)) {
+      const count = (this.failures.get(id) ?? 0) + 1;
+      this.failures.set(id, count);
+      if (count >= DOWN_AFTER && !incident) {
+        const place = where ? ` ${where}` : "";
         await this.open(
-          "app_down",
-          app.id,
-          `${app.name} is not answering`,
-          result.status
-            ? `It answers with HTTP ${result.status} on port ${app.port ?? 3000}.`
-            : `No answer on port ${app.port ?? 3000}.`,
+          {
+            kind,
+            targetId: id,
+            title: `${name} is not answering`,
+            detail: result.status
+              ? `It answers with HTTP ${result.status}${place}.`
+              : `No answer${place}.`,
+          },
+          rules,
+          subject,
           now,
         );
       }
     }
 
-    // An app someone stopped or deleted is not "down" any more.
-    const runningIds = new Set(running.map((app) => app.id));
-    const stale = open.filter(
-      (incident) => !incident.targetId || !runningIds.has(incident.targetId),
-    );
+    const stale = open.filter((row) => !row.targetId || !existing.includes(row.targetId));
     if (stale.length > 0) {
       await db
         .update(incidents)
@@ -232,19 +335,20 @@ export class Monitor {
         .where(
           inArray(
             incidents.id,
-            stale.map((incident) => incident.id),
+            stale.map((row) => row.id),
           ),
         );
     }
   }
 
-  private async failedDeployments(now: Date): Promise<void> {
+  private async failedDeployments(rules: AlertRule[], now: Date): Promise<void> {
     const { db } = this.options;
     const failed = await db
       .select({
         applicationId: deployments.applicationId,
         error: deployments.error,
         name: applications.name,
+        projectId: applications.projectId,
       })
       .from(deployments)
       .innerJoin(applications, eq(applications.id, deployments.applicationId))
@@ -253,108 +357,243 @@ export class Monitor {
     for (const row of failed) {
       // A failed deploy is an event, not a state: it is recorded as already over.
       await this.open(
-        "deploy_failed",
-        row.applicationId,
-        `Deployment of ${row.name} failed`,
-        row.error,
+        {
+          kind: "deploy_failed",
+          targetId: row.applicationId,
+          title: `Deployment of ${row.name} failed`,
+          detail: row.error,
+          over: true,
+        },
+        rules,
+        { id: row.applicationId, projectId: row.projectId },
         now,
-        true,
       );
     }
   }
 
-  private async serverLimits(server: ServerStats, now: Date): Promise<void> {
-    const memory = server.memory.used / server.memory.total;
-    const disk = server.disk ? server.disk.used / server.disk.total : 0;
-    await this.limit(
-      "server_memory",
-      memory,
-      MEMORY_HIGH,
-      "Server memory is almost full",
-      `${Math.round(memory * 100)}% of memory is in use.`,
-      now,
-    );
-    await this.limit(
-      "server_disk",
-      disk,
-      DISK_HIGH,
-      "Server disk is almost full",
-      `${Math.round(disk * 100)}% of the disk is in use.`,
-      now,
-    );
-  }
-
-  private async limit(
-    kind: IncidentKind,
-    value: number,
-    high: number,
-    title: string,
-    detail: string,
+  /** Rules with a limit: server memory and disk, and the memory and CPU of apps. */
+  private async limits(
+    server: ServerStats,
+    apps: AppRow[],
+    rules: AlertRule[],
     now: Date,
   ): Promise<void> {
-    const [open] = await this.options.db
-      .select({ id: incidents.id })
-      .from(incidents)
-      .where(and(eq(incidents.kind, kind), isNull(incidents.resolvedAt)));
-    if (value >= high && !open) await this.open(kind, null, title, detail, now);
-    // A few points below the limit, so a value sitting on the line does not flap.
-    if (open && value < high - 0.04) await this.resolve(open.id, `${title}: back to normal.`, now);
+    const { db } = this.options;
+    const share = (part: { used: number; total: number } | null) =>
+      part && part.total > 0 ? (part.used / part.total) * 100 : 0;
+    const active = rules.filter((rule) => rule.enabled && rule.threshold != null);
+
+    // A rule someone changed, switched off or deleted has nothing open any more.
+    await db
+      .update(incidents)
+      .set({ resolvedAt: now })
+      .where(
+        and(
+          isNull(incidents.resolvedAt),
+          isNotNull(incidents.ruleId),
+          active.length
+            ? notInArray(
+                incidents.ruleId,
+                active.map((rule) => rule.id),
+              )
+            : undefined,
+        ),
+      );
+    if (active.length === 0) return;
+    const open = await db.select().from(incidents).where(isNull(incidents.resolvedAt));
+
+    for (const rule of active) {
+      const limit = rule.threshold ?? 0;
+      const check = async (
+        kind: IncidentKind,
+        subject: Subject,
+        state: { high: boolean; low: boolean },
+        title: string,
+        detail: string,
+      ) => {
+        const incident = open.find(
+          (row) =>
+            row.kind === kind &&
+            row.targetId === subject.id &&
+            // Incidents from before there were rules have none.
+            (row.ruleId === rule.id || row.ruleId === null),
+        );
+        if (state.high && !incident) {
+          await this.open(
+            { kind, targetId: subject.id, title, detail, ruleId: rule.id },
+            [rule],
+            subject,
+            now,
+          );
+        } else if (state.low && incident) {
+          await this.resolve(incident.id, `${title}: back to normal.`, [rule], subject, now);
+        }
+      };
+
+      if (rule.kind === "server_memory" || rule.kind === "server_disk") {
+        const disk = rule.kind === "server_disk";
+        const value = share(disk ? server.disk : server.memory);
+        await check(
+          rule.kind,
+          { id: null, projectId: null },
+          // A few points below the limit, so a value sitting on the line does not flap.
+          { high: value >= limit, low: value < limit - 4 },
+          `Server ${disk ? "disk" : "memory"} is almost full`,
+          `${Math.round(value)}% of ${disk ? "the disk" : "memory"} is in use.`,
+        );
+      } else if (rule.kind === "app_memory" || rule.kind === "app_cpu") {
+        const memory = rule.kind === "app_memory";
+        const bar = memory ? limit * 1024 * 1024 : limit;
+        const minutes = rule.minutes ?? 5;
+        const own = apps.filter((app) => watches(rule, app));
+        if (own.length === 0) continue;
+        const column = memory ? metrics.memory : metrics.cpu;
+        const rows = await db
+          .select({
+            target: metrics.target,
+            lowest: sql<number>`min(${column})`.mapWith(Number),
+            highest: sql<number>`max(${column})`.mapWith(Number),
+            count: sql<number>`count(*)`.mapWith(Number),
+          })
+          .from(metrics)
+          .where(
+            and(
+              gt(metrics.at, new Date(now.getTime() - minutes * 60_000 + 30_000)),
+              inArray(
+                metrics.target,
+                own.map((app) => app.id),
+              ),
+            ),
+          )
+          .groupBy(metrics.target);
+        for (const app of own) {
+          const row = rows.find((item) => item.target === app.id);
+          await check(
+            rule.kind,
+            app,
+            {
+              // Every reading of those minutes, and one may be missing.
+              high: Boolean(row && row.lowest >= bar && row.count >= Math.max(1, minutes - 1)),
+              low: !row || row.highest < bar * 0.95,
+            },
+            memory
+              ? `${app.name} uses more than ${limit} MB of memory`
+              : `${app.name} uses more than ${limit}% of a CPU core`,
+            `For ${minutes} ${minutes === 1 ? "minute" : "minutes"} in a row.`,
+          );
+        }
+      }
+    }
+  }
+
+  /** Looks for the text of "log_line" rules in what was written since the last round. */
+  private async logLines(apps: AppRow[], rules: AlertRule[], now: Date): Promise<void> {
+    const { db, logs } = this.options;
+    const since = this.logsSince;
+    this.logsSince = now;
+    if (!logs) return;
+    for (const rule of rules) {
+      if (rule.kind !== "log_line" || !rule.enabled || !rule.text) continue;
+      const own = apps.filter((app) => watches(rule, app));
+      const { lines } = await logs.search({
+        services: own.map((app) => app.id),
+        since,
+        text: rule.text,
+        limit: 200,
+      });
+      if (lines.length === 0) continue;
+      const recent = await db
+        .select({ targetId: incidents.targetId })
+        .from(incidents)
+        .where(
+          and(
+            eq(incidents.ruleId, rule.id),
+            gt(incidents.startedAt, new Date(now.getTime() - LOG_LINE_PAUSE_MS)),
+          ),
+        );
+      for (const app of own) {
+        const line = lines.find((item) => item.service === app.id);
+        if (!line || recent.some((row) => row.targetId === app.id)) continue;
+        await this.open(
+          {
+            kind: "log_line",
+            targetId: app.id,
+            title: `${app.name} wrote “${rule.text}” in its log`,
+            detail: line.text.slice(0, 300),
+            ruleId: rule.id,
+            over: true,
+          },
+          [rule],
+          app,
+          now,
+        );
+      }
+    }
   }
 
   private async open(
-    kind: IncidentKind,
-    targetId: string | null,
-    title: string,
-    detail: string | null,
+    incident: {
+      kind: IncidentKind;
+      targetId: string | null;
+      title: string;
+      detail: string | null;
+      ruleId?: string;
+      /** An event, not a state: it is over as soon as it is recorded. */
+      over?: boolean;
+    },
+    rules: AlertRule[],
+    subject: Subject,
     now: Date,
-    over = false,
   ): Promise<void> {
+    const { over = false, ...values } = incident;
     await this.options.db
       .insert(incidents)
-      .values({ kind, targetId, title, detail, startedAt: now, resolvedAt: over ? now : null });
-    await this.alert(`${title}.${detail ? ` ${detail}` : ""}`, kind, over ? "event" : "open");
+      .values({ ...values, startedAt: now, resolvedAt: over ? now : null });
+    await this.notify(
+      incident.kind,
+      `${incident.title}.${incident.detail ? ` ${incident.detail}` : ""}`,
+      over ? "event" : "open",
+      rules,
+      subject,
+      now,
+    );
   }
 
-  private async resolve(id: string, text: string, now: Date): Promise<void> {
+  private async resolve(
+    id: string,
+    text: string,
+    rules: AlertRule[],
+    subject: Subject,
+    now: Date,
+  ): Promise<void> {
     const [row] = await this.options.db
       .update(incidents)
       .set({ resolvedAt: now })
       .where(eq(incidents.id, id))
       .returning({ kind: incidents.kind });
-    await this.alert(text, row?.kind ?? "app_down", "resolved");
+    const kind = (row?.kind ?? "app_down") as IncidentKind;
+    await this.notify(kind, text, "resolved", rules, subject, now);
   }
 
-  /** The alert webhook's address, or null when alerts are off. */
-  async webhook(): Promise<string | null> {
-    const { db, config } = this.options;
-    if (!config.NOCAP_SECRET) return null;
-    const [row] = await db.select().from(settings).where(eq(settings.key, ALERT_WEBHOOK_KEY));
-    if (typeof row?.value !== "string") return null;
-    try {
-      return new SecretBox(config.NOCAP_SECRET).open(row.value);
-    } catch {
-      return null;
-    }
-  }
-
-  /** Sends a message to the webhook. Slack reads `text`, Discord reads `content`. */
-  async alert(text: string, event: string, state: string): Promise<boolean> {
-    const url = await this.webhook();
-    if (!url) return false;
-    const message = `Nocap Cloud: ${text}`;
-    try {
-      await this.send(url, { text: message, content: message, event, state });
-      return true;
-    } catch (err) {
-      this.options.log.error({ err }, "alert webhook failed");
-      return false;
-    }
+  private async notify(
+    kind: IncidentKind,
+    text: string,
+    state: "open" | "resolved" | "event",
+    rules: AlertRule[],
+    subject: Subject,
+    now: Date,
+  ): Promise<void> {
+    const wanted: AlertRuleKind = kind === "app_down" || kind === "address_down" ? "down" : kind;
+    const own = rules.filter((rule) => rule.kind === wanted && watches(rule, subject));
+    await this.alerts.notify(own, { text, event: kind, state }, now);
   }
 
   private async cleanup(now: Date): Promise<void> {
     const { db } = this.options;
-    const day = 86_400_000;
-    const old = new Date(now.getTime() - KEEP_METRICS_DAYS * day);
+    const old = new Date(now.getTime() - KEEP_METRICS_DAYS * DAY);
+    await db
+      .delete(uptimeDays)
+      .where(lt(uptimeDays.day, dayOf(new Date(now.getTime() - UPTIME_DAYS * DAY))));
     if (this.options.logs) {
       const [apps, dbs] = await Promise.all([
         db.select({ id: applications.id }).from(applications),
@@ -372,7 +611,7 @@ export class Monitor {
       .where(
         and(
           isNotNull(incidents.resolvedAt),
-          lt(incidents.startedAt, new Date(now.getTime() - KEEP_INCIDENTS_DAYS * day)),
+          lt(incidents.startedAt, new Date(now.getTime() - KEEP_INCIDENTS_DAYS * DAY)),
         ),
       );
   }

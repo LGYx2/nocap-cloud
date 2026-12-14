@@ -11,6 +11,8 @@ import type {
   LinkedVariable,
   ManagedDatabase,
   AlertSettings,
+  CertificateStatus,
+  UptimeOverview,
   MonitoringOverview,
   LogRange,
   MonitorRange,
@@ -252,9 +254,31 @@ export const serviceLogsQuery = (filter: {
       query?.queryKey[2].project === filter.project ? previous : undefined,
   });
 
+const projectParam = (project?: string) => (project ? `?project=${project}` : "");
+
+export const uptimeQuery = (project?: string) =>
+  queryOptions({
+    queryKey: ["monitoring", "uptime", project],
+    queryFn: () => api<UptimeOverview>(`/api/monitoring/uptime${projectParam(project)}`),
+    refetchInterval: 60_000,
+  });
+
+/** The server connects to every domain for this, so it is asked once and kept for a while. */
+export const certificatesQuery = (project?: string) =>
+  queryOptions({
+    queryKey: ["monitoring", "certificates", project],
+    queryFn: async () =>
+      (
+        await api<{ certificates: CertificateStatus[] }>(
+          `/api/monitoring/certificates${projectParam(project)}`,
+        )
+      ).certificates,
+    staleTime: 60_000,
+  });
+
 export const alertSettingsQuery = queryOptions({
   queryKey: ["monitoring", "alerts"],
-  queryFn: async () => (await api<{ alerts: AlertSettings }>("/api/monitoring/alerts")).alerts,
+  queryFn: () => api<AlertSettings>("/api/monitoring/alerts"),
 });
 
 // ---------------------------------------------------------------- security

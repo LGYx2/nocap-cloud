@@ -85,7 +85,10 @@ describe("monitoring", () => {
   it("opens an incident after two failed checks and resolves it when the app answers", async () => {
     const app = await deployedApp();
     await confirm(t);
-    await call("PUT", "/api/monitoring/alerts", { webhookUrl: "https://hooks.example.com/T1/abc" });
+    await call("POST", "/api/monitoring/channels", {
+      type: "webhook",
+      url: "https://hooks.example.com/T1/abc",
+    });
     t.down.add(short(app.id));
 
     await t.monitor.tick();
@@ -145,26 +148,6 @@ describe("monitoring", () => {
     await t.monitor.tick();
     const disk = (await overview()).incidents.find((i) => i.kind === "server_disk");
     expect(disk?.resolvedAt).not.toBeNull();
-  });
-
-  it("stores the alert webhook encrypted and never returns the address", async () => {
-    const bad = await call("PUT", "/api/monitoring/alerts", { webhookUrl: "http://plain.example" });
-    expect(bad.statusCode).toBe(400);
-    expect((await call("POST", "/api/monitoring/alerts/test")).statusCode).toBe(409);
-
-    await confirm(t);
-    const saved = await call("PUT", "/api/monitoring/alerts", {
-      webhookUrl: "https://hooks.example.com/services/T1/secret-part",
-    });
-    expect(saved.json().alerts).toEqual({ webhookHost: "hooks.example.com" });
-    expect(saved.body).not.toContain("secret-part");
-
-    expect((await call("POST", "/api/monitoring/alerts/test")).statusCode).toBe(200);
-    expect(String(t.alerts[0]?.content)).toContain("test alert");
-
-    await confirm(t);
-    await call("PUT", "/api/monitoring/alerts", { webhookUrl: "" });
-    expect((await call("GET", "/api/monitoring/alerts")).json().alerts.webhookHost).toBeNull();
   });
 
   it("needs a session", async () => {

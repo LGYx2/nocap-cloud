@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import type { ServiceLogLine } from "@nocap/shared";
 import { LOG_RANGES, type LogRange } from "@nocap/shared/constants";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -7,7 +7,7 @@ import { DownloadIcon } from "../components/icons";
 import { MonitoringTabs } from "../components/monitoring-tabs";
 import { ProjectFilter } from "../components/project-filter";
 import { downloadLog, LogText, searchPattern } from "../components/terminal";
-import { Alert, Button, cn, Field, FilterButton, selectClass } from "../components/ui";
+import { Alert, Button, buttonLink, cn, Field, FilterButton, selectClass } from "../components/ui";
 import { plural } from "../lib/format";
 import { highlightLine, type Line } from "../lib/highlight";
 import { projectsQuery, serviceLogsQuery } from "../queries";
@@ -199,7 +199,16 @@ function ServiceLogs({ project }: { project?: string }) {
           </p>
         ) : null}
       </div>
-      <div className="flex justify-end border-t bg-muted/40 px-5 py-3">
+      <div className="flex flex-wrap justify-end gap-2 border-t bg-muted/40 px-5 py-3">
+        {search.trim().length > 1 ? (
+          <Link
+            to="/monitoring/alerts"
+            search={{ project, line: search.trim() }}
+            className={buttonLink}
+          >
+            Alert me about lines like these
+          </Link>
+        ) : null}
         <Button
           type="button"
           variant="outline"

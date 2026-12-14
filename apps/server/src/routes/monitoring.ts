@@ -1,11 +1,9 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { incidents, metrics, settings, uptimeChecks } from "@nocap/db";
+import { incidents, metrics, uptimeChecks } from "@nocap/db";
 import {
-  alertSettingsSchema,
   LOG_RANGES,
   MONITOR_RANGES,
-  type AlertSettings,
   type Incident,
   type IncidentKind,
   type LogRange,
@@ -17,11 +15,8 @@ import {
   type ServiceSeries,
 } from "@nocap/shared";
 import type { AppContext } from "../app";
-import { audit } from "../audit";
-import { secretBox } from "../crypto";
 import { loadDatabases } from "../databases";
-import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
-import { ALERT_WEBHOOK_KEY } from "../monitor";
+import { HttpError, requireAuth } from "../http";
 import { serverStats } from "../server-stats";
 import { loadApplications, UUID } from "../views";
 
@@ -62,7 +57,7 @@ const LOG_RANGE_MS: Record<LogRange, number> = {
 };
 
 export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
-  const { db, config, monitor, logs } = ctx;
+  const { db, config, logs } = ctx;
 
   async function series(range: MonitorRange, target?: string) {
     const { ms, bucket } = RANGES[range];
@@ -267,49 +262,4 @@ export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): P
       unread: services.filter((s) => unread.includes(s.id)).map((s) => s.name),
     };
   });
-
-  // ---------------------------------------------------------------- alerts
-
-  async function alertSettings(): Promise<AlertSettings> {
-    const url = await monitor.webhook();
-    return { webhookHost: url ? new URL(url).host : null };
-  }
-
-  app.get("/api/monitoring/alerts", { preHandler: requireAuth }, async () => ({
-    alerts: await alertSettings(),
-  }));
-
-  app.put("/api/monitoring/alerts", { preHandler: requireAuth }, async (request, reply) => {
-    const input = parseBody(alertSettingsSchema, request, reply);
-    if (!input) return;
-    // Alerts report strange sign-ins, so a stranger must not be able to switch them off.
-    await confirmGuards(db).once(request);
-    if (input.webhookUrl) {
-      // The address is a secret: whoever has it can post to the channel.
-      const value = secretBox(config.NOCAP_SECRET).seal(input.webhookUrl);
-      await db
-        .insert(settings)
-        .values({ key: ALERT_WEBHOOK_KEY, value })
-        .onConflictDoUpdate({ target: settings.key, set: { value } });
-    } else {
-      await db.delete(settings).where(eq(settings.key, ALERT_WEBHOOK_KEY));
-    }
-    await audit(db, { action: "alerts.updated", userId: request.user?.id, ip: request.ip });
-    return { alerts: await alertSettings() };
-  });
-
-  app.post(
-    "/api/monitoring/alerts/test",
-    { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: "1 minute" } } },
-    async () => {
-      if (!(await monitor.webhook())) throw new HttpError(409, "Save a webhook address first.");
-      const sent = await monitor.alert(
-        "This is a test alert. Alerts are set up correctly.",
-        "test",
-        "event",
-      );
-      if (!sent) throw new HttpError(502, "The webhook did not accept the message.");
-      return { sent };
-    },
-  );
 }

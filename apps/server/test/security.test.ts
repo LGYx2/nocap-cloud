@@ -384,7 +384,10 @@ describe("sessions and devices", () => {
 
   it("alerts about a new browser, not about a known one", async () => {
     await confirm(t);
-    await send("PUT", "/api/monitoring/alerts", { webhookUrl: "https://hooks.example.com/x" });
+    await send("POST", "/api/monitoring/channels", {
+      type: "webhook",
+      url: "https://hooks.example.com/x",
+    });
     await signIn({ cookie });
     const chrome = "Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Safari/537";
     await signIn({ headers: { "user-agent": chrome } });

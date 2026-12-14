@@ -8,6 +8,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -201,6 +202,8 @@ export const applications = pgTable(
     dockerfilePath: text("dockerfile_path").notNull().default("Dockerfile"),
     image: text("image"),
     port: integer("port"),
+    /** The page Nocap asks for once a minute to see if the app answers. */
+    healthPath: text("health_path").notNull().default("/"),
     /** Runs in the new image before traffic moves to it, for database migrations. */
     releaseCommand: text("release_command"),
     /** Most memory the app may use, in MB. Null: no limit. */
@@ -374,17 +377,88 @@ export const uptimeChecks = pgTable(
   (t) => [index("uptime_checks_app_at_idx").on(t.applicationId, t.at)],
 );
 
+/** Addresses outside this server that Nocap also checks. */
+export const addressChecks = pgTable("address_checks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+  url: text("url").notNull(),
+  everyMinutes: integer("every_minutes").notNull().default(1),
+  createdAt: createdAt(),
+});
+
+/**
+ * Checks counted per day, kept for 30 days. Reading a month of them one by one would be slow.
+ * `target` is an application or an address check.
+ */
+export const uptimeDays = pgTable(
+  "uptime_days",
+  {
+    /** "2026-01-31", in UTC. */
+    day: text("day").notNull(),
+    target: uuid("target").notNull(),
+    total: integer("total").notNull(),
+    failed: integer("failed").notNull(),
+    /** Answer times added up, for the average. */
+    msSum: bigint("ms_sum", { mode: "number" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.target, t.day] })],
+);
+
+/** Places that get alerts. */
+export const alertChannels = pgTable("alert_channels", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  type: text("type").$type<"slack" | "discord" | "telegram" | "webhook">().notNull(),
+  /** The part that is fine to show: the host, or the chat. */
+  hint: text("hint").notNull(),
+  /** Address or token, encrypted like environment variables. */
+  secretEnc: text("secret_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+/** What is worth a message. */
+export const alertRules = pgTable("alert_rules", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind")
+    .$type<
+      | "down"
+      | "deploy_failed"
+      | "server_disk"
+      | "server_memory"
+      | "app_memory"
+      | "app_cpu"
+      | "log_line"
+    >()
+    .notNull(),
+  /** Null: every project. */
+  projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+  /** Null: every app. */
+  applicationId: uuid("application_id").references(() => applications.id, { onDelete: "cascade" }),
+  /** Percent, or MB for the memory of an app. */
+  threshold: real("threshold"),
+  minutes: integer("minutes"),
+  /** For "log_line": the text to look for. */
+  text: text("text"),
+  enabled: boolean("enabled").notNull().default(true),
+  /** Channel ids. Null: all of them. */
+  channels: jsonb("channels").$type<string[]>(),
+  createdAt: createdAt(),
+});
+
 /** Things that went wrong: an app stopped answering, a deploy failed, the server is full. */
 export const incidents = pgTable(
   "incidents",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    /** "app_down", "deploy_failed", "server_memory" or "server_disk". */
+    /** One of IncidentKind in the shared package. */
     kind: text("kind").notNull(),
-    /** Application id, or null for the server. */
+    /** Application or address check, or null for the server. */
     targetId: text("target_id"),
     title: text("title").notNull(),
     detail: text("detail"),
+    /** The rule that opened it, when there is one. */
+    ruleId: uuid("rule_id"),
+    /** What people wrote about it afterwards. */
+    note: text("note"),
     startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
     /** Null while it is still going on. */
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),

@@ -11,6 +11,7 @@ import { loadConfig } from "../src/config";
 import { DatabaseService } from "../src/databases";
 import { Deployer } from "../src/deployer";
 import { GitService } from "../src/git";
+import { Certificates } from "../src/certificates";
 import { LogStore } from "../src/log-store";
 import { Monitor, type CheckResult } from "../src/monitor";
 import { fakeGitHosts } from "./fake-git";
@@ -28,6 +29,8 @@ export interface TestContext {
   down: Set<string>;
   /** Messages the monitor sent to the alert webhook. */
   alerts: Array<Record<string, unknown>>;
+  /** The address each alert went to. */
+  sentTo: string[];
   /** Share of server memory and disk in use, as the monitor sees it. */
   server: { memory: number; disk: number };
   gitCalls: ReturnType<typeof fakeGitHosts>["calls"];
@@ -64,6 +67,12 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
   // Apps answer unless a test says otherwise; alerts are collected instead of sent.
   const down = new Set<string>();
   const alerts: Array<Record<string, unknown>> = [];
+  const sentTo: string[] = [];
+  const certificates = new Certificates(async (hostname) =>
+    hostname.startsWith("new.")
+      ? { validTo: null, error: "No valid certificate yet" }
+      : { validTo: new Date(Date.now() + 41.5 * 86_400_000), error: null },
+  );
   const server = { memory: 0.4, disk: 0.3 };
   const monitor = new Monitor({
     db,
@@ -75,8 +84,10 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
       [...down].some((part) => url.includes(part))
         ? { ok: false, status: null, ms: null }
         : { ok: true, status: 200, ms: 12 },
-    send: async (_url, body) => {
+    send: async (url, body) => {
+      if (url.includes("broken")) throw new Error(`Cannot reach ${url}`);
       alerts.push(body);
+      sentTo.push(url);
     },
     stats: async () => ({
       hostname: "test",
@@ -88,7 +99,17 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
       uptime: 1000,
     }),
   });
-  const app = await buildApp({ db, config, runtime, deployer, git, databases, monitor, logs });
+  const app = await buildApp({
+    db,
+    config,
+    runtime,
+    deployer,
+    git,
+    databases,
+    monitor,
+    logs,
+    certificates,
+  });
   await app.ready();
 
   return {
@@ -101,6 +122,7 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
     monitor,
     down,
     alerts,
+    sentTo,
     server,
     gitCalls: hosts.calls,
     close: async () => {

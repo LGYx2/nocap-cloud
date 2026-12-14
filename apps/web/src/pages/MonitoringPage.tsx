@@ -1,8 +1,7 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import type { AlertSettings, Incident, MonitoredService, MonitorRange } from "@nocap/shared";
-import { type FormEvent, useState } from "react";
-import { api, ApiRequestError } from "../api";
+import type { Incident, MonitoredService, MonitorRange } from "@nocap/shared";
+import { useState } from "react";
 import { BrandIcon } from "../components/brand";
 import { LineChart, Sparkline } from "../components/chart";
 import { AlertIcon, BoxIcon, CheckIcon } from "../components/icons";
@@ -11,9 +10,10 @@ import { Panel } from "../components/panel";
 import { MonitoringTabs } from "../components/monitoring-tabs";
 import { ProjectFilter } from "../components/project-filter";
 import { StatusText } from "../components/status";
-import { Alert, Button, cn, Field } from "../components/ui";
-import { formatBytes, formatDuration, timeAgo } from "../lib/format";
-import { alertSettingsQuery, monitoringQuery, projectsQuery, queryClient } from "../queries";
+import { Alert, buttonLink, cn } from "../components/ui";
+import { CHANNEL_NAME } from "../lib/alert-rules";
+import { formatBytes, formatDuration, plural, timeAgo } from "../lib/format";
+import { alertSettingsQuery, monitoringQuery, projectsQuery } from "../queries";
 import { Page } from "./AppShell";
 
 type ServiceStatus = Parameters<typeof StatusText>[0]["status"];
@@ -255,6 +255,10 @@ const KIND_LABEL: Record<Incident["kind"], string> = {
   deploy_failed: "Deploy failed",
   server_memory: "Memory",
   server_disk: "Disk",
+  address_down: "Address down",
+  app_memory: "Memory",
+  app_cpu: "CPU",
+  log_line: "Log",
 };
 
 function Incidents({
@@ -315,7 +319,7 @@ function Incidents({
                   </span>
                   <span className="mt-1 block">
                     {timeAgo(incident.startedAt)}
-                    {incident.kind === "deploy_failed"
+                    {incident.kind === "deploy_failed" || incident.kind === "log_line"
                       ? ""
                       : ongoing
                         ? " · ongoing"
@@ -338,90 +342,22 @@ function Incidents({
 
 function AlertsPanel() {
   const { data } = useQuery(alertSettingsQuery);
-  const [url, setUrl] = useState("");
-  const [tested, setTested] = useState(false);
-
-  const done = ({ alerts }: { alerts: AlertSettings }) => {
-    queryClient.setQueryData(alertSettingsQuery.queryKey, alerts);
-    setUrl("");
-  };
-  const save = useMutation({
-    mutationFn: (webhookUrl: string) =>
-      api<{ alerts: AlertSettings }>("/api/monitoring/alerts", {
-        method: "PUT",
-        body: { webhookUrl },
-      }),
-    onSuccess: done,
-  });
-  const test = useMutation({
-    mutationFn: () => api<{ sent: boolean }>("/api/monitoring/alerts/test", { method: "POST" }),
-    onSuccess: () => {
-      setTested(true);
-      setTimeout(() => setTested(false), 2500);
-    },
-  });
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (url.trim()) save.mutate(url.trim());
-  }
-  const fieldError =
-    save.error instanceof ApiRequestError ? save.error.fields.webhookUrl : undefined;
-
+  const on = data?.rules.filter((rule) => rule.enabled).length ?? 0;
+  const places = [...new Set(data?.channels.map((channel) => CHANNEL_NAME[channel.type]))];
   return (
     <Panel
       title="Alerts"
-      description="Get a message when an app stops answering, a deploy fails or the server fills up."
+      description={
+        !data
+          ? undefined
+          : places.length === 0
+            ? "Nobody gets a message yet when something goes wrong."
+            : `${plural(on, "rule")} ${on === 1 ? "is" : "are"} on. They go to ${places.join(", ")}.`
+      }
     >
-      {data?.webhookHost ? (
-        <div className="mb-4 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
-          <CheckIcon className="size-4 shrink-0 text-live" />
-          <span className="min-w-0 flex-1 truncate">
-            Sending to <span className="font-mono text-xs">{data.webhookHost}</span>
-          </span>
-        </div>
-      ) : null}
-      <form onSubmit={submit} className="flex flex-col gap-3">
-        <Field
-          label={data?.webhookHost ? "Replace the webhook" : "Webhook address"}
-          placeholder="https://hooks.slack.com/services/…"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          error={fieldError}
-          hint="Slack and Discord webhooks work as they are. Any other address gets a JSON POST."
-          spellCheck={false}
-          autoComplete="off"
-        />
-        {save.error && !fieldError ? <Alert>{save.error.message}</Alert> : null}
-        {test.error ? <Alert>{test.error.message}</Alert> : null}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={!url.trim() || save.isPending}>
-            {save.isPending ? "Saving…" : "Save"}
-          </Button>
-          {data?.webhookHost ? (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => test.mutate()}
-                disabled={test.isPending}
-              >
-                {tested ? <CheckIcon /> : null}
-                {tested ? "Sent" : "Send a test"}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                className="text-muted-foreground hover:text-destructive"
-                onClick={() => save.mutate("")}
-                disabled={save.isPending}
-              >
-                Turn off
-              </Button>
-            </>
-          ) : null}
-        </div>
-      </form>
+      <Link to="/monitoring/alerts" className={buttonLink}>
+        {places.length === 0 ? "Set up alerts" : "Change alerts"}
+      </Link>
     </Panel>
   );
 }

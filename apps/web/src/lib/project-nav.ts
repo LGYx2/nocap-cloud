@@ -2,8 +2,15 @@
 export type ProjectSection =
   "services" | "deployments" | "domains" | "databases" | "monitoring" | "settings";
 
+const MONITORING_PAGES = [
+  "/monitoring",
+  "/monitoring/uptime",
+  "/monitoring/logs",
+  "/monitoring/alerts",
+] as const;
+
 /** Monitoring has pages of its own, and switching project stays on the same one. */
-export const isLogsPage = (path: string) => path === "/monitoring/logs";
+export const monitoringPage = (path: string) => MONITORING_PAGES.find((page) => page === path);
 
 /** Which item of the project's menu an address belongs to. */
 export function projectSection(path: string): ProjectSection {
