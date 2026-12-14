@@ -28,6 +28,7 @@ import { applicationRoutes } from "./routes/applications";
 import { authRoutes } from "./routes/auth";
 import { databaseRoutes } from "./routes/databases";
 import { gitRoutes } from "./routes/git";
+import { incidentRoutes } from "./routes/incidents";
 import { monitoringRoutes } from "./routes/monitoring";
 import { overviewRoutes } from "./routes/overview";
 import { projectRoutes } from "./routes/projects";
@@ -216,6 +217,7 @@ export async function buildApp(
   await gitRoutes(app, ctx);
   await databaseRoutes(app, ctx);
   await monitoringRoutes(app, ctx);
+  await incidentRoutes(app, ctx);
   await uptimeRoutes(app, ctx);
   await alertRoutes(app, ctx);
   await securityRoutes(app, ctx);

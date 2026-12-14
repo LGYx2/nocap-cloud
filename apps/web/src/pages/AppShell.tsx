@@ -277,7 +277,7 @@ export function AppShell() {
 export interface Crumb {
   label: string;
   /** Where it leads. The last one is the open page and has no link. */
-  link?: ReturnType<typeof projectLink> | { to: "/settings" };
+  link?: ReturnType<typeof projectLink> | { to: "/settings" } | { to: "/monitoring" };
 }
 
 /**

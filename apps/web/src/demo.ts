@@ -40,7 +40,7 @@ import {
 } from "@nocap/shared";
 import { DATABASE_ENGINES, stackFromImage, type StackId } from "@nocap/shared/catalog";
 import { logLevel } from "@nocap/shared/log-level";
-import { type DemoWatch, seedWatch, watchRoutes } from "./demo-monitoring";
+import { type DemoWatch, incidentReport, seedWatch, watchRoutes } from "./demo-monitoring";
 import {
   LOG_RANGES,
   type LogRange,
@@ -48,7 +48,7 @@ import {
   PROJECT_NAME_MAX,
 } from "@nocap/shared/constants";
 
-const STORAGE_KEY = "nocap-demo-v8";
+const STORAGE_KEY = "nocap-demo-v9";
 
 const DEMO_GITHUB: GitProvider = {
   id: "9a000000-0000-4000-8000-000000000001",
@@ -343,6 +343,7 @@ export function seedState(now = Date.now()): DemoState {
       id: "1c000000-0000-4000-8000-000000000002",
       kind: "deploy_failed",
       targetId: admin,
+      projectId: P.meridian,
       title: "Deployment of Admin console failed",
       detail: "build failed (exit code 1). See the log for details.",
       startedAt: hoursAgo(0.4, now),
@@ -352,6 +353,7 @@ export function seedState(now = Date.now()): DemoState {
       id: "1c000000-0000-4000-8000-000000000001",
       kind: "app_down",
       targetId: ingest,
+      projectId: P.harbor,
       title: "Ingest is not answering",
       detail: "No answer on port 4000.",
       startedAt: hoursAgo(5.1, now),
@@ -1455,6 +1457,18 @@ export function handle(
       uptime: service.uptime,
       responseMs: service.responseMs,
     });
+  }
+  const ir = /^\/api\/monitoring\/incidents\/([^/]+)(\/note)?$/.exec(path);
+  if (ir) {
+    const incident = state.incidents.find((i) => i.id === ir[1]);
+    if (!incident) return fail(404, "Incident not found");
+    if (ir[2]) {
+      const note = String(body?.note ?? "").trim() || null;
+      state.watch.notes[incident.id] = note;
+      return ok({ note });
+    }
+    const logs = serviceLogs(state, new URLSearchParams({ range: "24h" }), now).lines;
+    return ok(incidentReport(state, incident, logs));
   }
   const watched = watchRoutes(state, route, query, body, now, newId);
   if (watched) return watched as ReturnType<typeof ok>;

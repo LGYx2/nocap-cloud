@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, linkOptions, useNavigate, useRouterState } from "@tanstack/react-router";
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { monitoringPage, projectSection, type ProjectSection } from "../lib/project-nav";
-import { applicationQuery, databaseQuery, projectsQuery } from "../queries";
+import { applicationQuery, databaseQuery, incidentQuery, projectsQuery } from "../queries";
 import { Dialog } from "./dialog";
 import { CheckIcon, ChevronsIcon, FolderIcon, PlusIcon } from "./icons";
 import { cn } from "./ui";
@@ -27,13 +27,26 @@ export function useCurrentProject(): { id: string; name: string } | "loading" | 
   const projectId = useAddress("params", "projectId");
   const appId = useAddress("params", "appId");
   const databaseId = useAddress("params", "databaseId");
+  const incidentId = useAddress("params", "incidentId");
   const filter = useAddress("search", "project");
   const app = useQuery({ ...applicationQuery(appId ?? ""), enabled: Boolean(appId) });
   const db = useQuery({ ...databaseQuery(databaseId ?? ""), enabled: Boolean(databaseId) });
+  const incident = useQuery({ ...incidentQuery(incidentId ?? ""), enabled: Boolean(incidentId) });
   const { data: projects, isPending } = useQuery(projectsQuery);
 
-  const id = projectId ?? app.data?.projectId ?? db.data?.projectId ?? filter;
-  if (!id) return (appId && app.isPending) || (databaseId && db.isPending) ? "loading" : null;
+  const id =
+    projectId ??
+    app.data?.projectId ??
+    db.data?.projectId ??
+    incident.data?.incident.projectId ??
+    filter;
+  if (!id) {
+    return (appId && app.isPending) ||
+      (databaseId && db.isPending) ||
+      (incidentId && incident.isPending)
+      ? "loading"
+      : null;
+  }
   const name = projects?.find((p) => p.id === id)?.name;
   if (name === undefined) return isPending ? "loading" : null;
   return { id, name };

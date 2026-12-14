@@ -12,6 +12,7 @@ import type {
   ManagedDatabase,
   AlertSettings,
   CertificateStatus,
+  IncidentReport,
   UptimeOverview,
   MonitoringOverview,
   LogRange,
@@ -252,6 +253,14 @@ export const serviceLogsQuery = (filter: {
     // Keeps the lines on screen while another time or service loads, but not another project's.
     placeholderData: (previous: ServiceLogs | undefined, query) =>
       query?.queryKey[2].project === filter.project ? previous : undefined,
+  });
+
+export const incidentQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["monitoring", "incident", id],
+    queryFn: () => api<IncidentReport>(`/api/monitoring/incidents/${id}`),
+    // While it goes on there is more to tell every minute. After that it never changes.
+    refetchInterval: ({ state }) => (state.data?.incident.resolvedAt ? false : 60_000),
   });
 
 const projectParam = (project?: string) => (project ? `?project=${project}` : "");

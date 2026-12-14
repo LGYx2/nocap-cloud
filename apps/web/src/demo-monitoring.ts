@@ -9,6 +9,9 @@ import {
   type AlertRule,
   type AlertSettings,
   type CertificateStatus,
+  type Incident,
+  type IncidentReport,
+  type ServiceLogLine,
   type UptimeOverview,
   type UptimeTarget,
 } from "@nocap/shared";
@@ -21,6 +24,8 @@ export interface DemoWatch {
   rules: AlertRule[];
   channels: AlertChannel[];
   quiet: AlertSettings["quiet"];
+  /** What was written about incidents. */
+  notes: Record<string, string | null>;
   addresses: Array<{
     id: string;
     url: string;
@@ -71,6 +76,7 @@ export function seedWatch(apps: DemoState["apps"], now: number): DemoWatch {
   });
   return {
     channels: [{ id: CHANNEL, type: "slack", hint: "hooks.slack.com" }],
+    notes: {},
     quiet: { enabled: false, from: "22:00", to: "07:00", timeZone: "UTC" },
     rules: [
       rule(1, { kind: "down" }),
@@ -126,6 +132,73 @@ function history(
   const known = days.flatMap((d) => (d.up == null ? [] : [d.up]));
   const average = known.reduce((sum, up) => sum + up, 0) / known.length;
   return { days, uptime: known.length ? Math.floor(average * 10_000) / 100 : null, responseMs };
+}
+
+const MINUTE = 60_000;
+
+export function incidentReport(
+  state: DemoState,
+  incident: Incident,
+  logs: ServiceLogLine[],
+): IncidentReport {
+  const app = state.apps.find((a) => a.id === incident.targetId);
+  const start = Date.parse(incident.startedAt);
+  const end = Date.parse(incident.resolvedAt ?? incident.startedAt);
+  const at = (ms: number) => new Date(ms).toISOString();
+  const down = incident.kind === "app_down";
+  const from = at(start - 5 * MINUTE);
+  const to = at(end + 2 * MINUTE);
+  const story: ServiceLogLine[] = down
+    ? [
+        [-95_000, "WARN queue is growing: 4200 events waiting"],
+        [-71_000, "ERROR could not reach redis: timeout after 5000 ms"],
+        [-70_000, "Error: worker stopped, no connection to the queue"],
+        [end - start - 20_000, "INFO connected to redis"],
+        [end - start - 2_000, "GET / 200 8ms"],
+      ].map(([ms, text]) => ({
+        at: at(start + Number(ms)),
+        service: incident.targetId ?? "",
+        text: String(text),
+      }))
+    : [];
+  return {
+    incident,
+    note: state.watch.notes[incident.id] ?? null,
+    app: app ? { id: app.id, name: app.name, memoryMb: app.memoryMb } : null,
+    missed: down ? Math.round((end - start) / MINUTE) + 1 : null,
+    deployment: null,
+    memoryFull: false,
+    events: down
+      ? [
+          {
+            at: at(start - MINUTE),
+            tone: "bad",
+            title: "No answer",
+            detail: `The first miss, on port ${app?.port ?? 3000}`,
+          },
+          { at: at(start), tone: "bad", title: "Incident opened", detail: "Second miss in a row" },
+          {
+            at: at(end - 30_000),
+            tone: "plain",
+            title: `${app?.name ?? "The app"} was restarted`,
+            detail: "By hand, in the panel",
+          },
+          { at: at(end), tone: "good", title: "It answered again", detail: "Incident closed" },
+        ]
+      : [{ at: at(start), tone: "bad", title: incident.title, detail: incident.detail }],
+    lines: [
+      ...logs.filter(
+        (l) =>
+          l.service === incident.targetId &&
+          l.at >= from &&
+          l.at <= to &&
+          // Nothing but the story while it was down.
+          (!down || l.at < at(start - 100_000) || l.at > at(end)),
+      ),
+      ...story,
+    ].sort((a, b) => a.at.localeCompare(b.at)),
+    cut: false,
+  };
 }
 
 /** Answers the routes of this file, or null when the route is another one. */

@@ -27,8 +27,7 @@ export function MonitoringPage() {
   const { data: projects = [] } = useQuery(projectsQuery);
   const name = projects.find((p) => p.id === project)?.name;
   const services = data?.services.filter((s) => !project || s.projectId === project) ?? [];
-  const incidents =
-    data?.incidents.filter((i) => !project || services.some((s) => s.id === i.targetId)) ?? [];
+  const incidents = data?.incidents.filter((i) => !project || i.projectId === project) ?? [];
   const open = incidents.filter((incident) => !incident.resolvedAt);
   const last = data?.server.points.at(-1);
 
@@ -113,11 +112,11 @@ export function MonitoringPage() {
           <ServicesTable services={services} inProject={Boolean(project)} />
 
           {project ? (
-            <Incidents incidents={incidents} services={services} />
+            <Incidents incidents={incidents} />
           ) : (
             <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
               <div className="min-w-0 lg:col-span-2">
-                <Incidents incidents={incidents} services={services} />
+                <Incidents incidents={incidents} />
               </div>
               <AlertsPanel />
             </div>
@@ -261,13 +260,7 @@ const KIND_LABEL: Record<Incident["kind"], string> = {
   log_line: "Log",
 };
 
-function Incidents({
-  incidents,
-  services,
-}: {
-  incidents: Incident[];
-  services: MonitoredService[];
-}) {
+function Incidents({ incidents }: { incidents: Incident[] }) {
   return (
     <Panel title="Incidents" description="What went wrong in the last 30 days, newest first.">
       {incidents.length === 0 ? (
@@ -278,7 +271,6 @@ function Incidents({
         <ul className="space-y-2">
           {incidents.map((incident) => {
             const ongoing = !incident.resolvedAt;
-            const known = services.some((s) => s.id === incident.targetId);
             return (
               <li
                 key={incident.id}
@@ -295,17 +287,13 @@ function Incidents({
                 />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">
-                    {incident.targetId && known ? (
-                      <Link
-                        to="/apps/$appId"
-                        params={{ appId: incident.targetId }}
-                        className="hover:underline"
-                      >
-                        {incident.title}
-                      </Link>
-                    ) : (
-                      incident.title
-                    )}
+                    <Link
+                      to="/monitoring/incidents/$incidentId"
+                      params={{ incidentId: incident.id }}
+                      className="hover:underline"
+                    >
+                      {incident.title}
+                    </Link>
                   </p>
                   {incident.detail ? (
                     <p className="mt-0.5 truncate text-xs text-muted-foreground">

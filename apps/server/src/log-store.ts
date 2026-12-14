@@ -18,6 +18,7 @@ export interface LogSource {
 export interface LogSearch {
   services: string[];
   since: Date;
+  until?: Date;
   /** Only lines with this text, in any letter case. */
   text?: string;
   level?: LogLevel;
@@ -157,6 +158,7 @@ export class LogStore {
   async search(search: LogSearch): Promise<{ lines: ServiceLogLine[]; cut: boolean }> {
     const needle = search.text?.trim().toLowerCase() ?? "";
     const since = search.since.toISOString();
+    const until = search.until?.toISOString();
     const lines: ServiceLogLine[] = [];
     let budget = SEARCH_BYTES;
     let cut = false;
@@ -165,6 +167,7 @@ export class LogStore {
       let left = search.limit;
       for (const day of (await this.days(service)).reverse()) {
         if (day < since.slice(0, 10) || left <= 0) break;
+        if (until && day > until.slice(0, 10)) continue;
         if (budget <= 0) {
           cut = true;
           break;
@@ -180,7 +183,7 @@ export class LogStore {
           const at = text.slice(start, space);
           const line = text.slice(space + 1, end);
           end = start - 1;
-          if (at < since) continue;
+          if (at < since || (until && at > until)) continue;
           if (needle && !line.toLowerCase().includes(needle)) continue;
           if (search.level && logLevel(line) !== search.level) continue;
           lines.push({ at, service, text: line });

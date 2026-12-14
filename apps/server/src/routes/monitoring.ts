@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { incidents, metrics, uptimeChecks } from "@nocap/db";
+import { addressChecks, incidents, metrics, uptimeChecks } from "@nocap/db";
 import {
   LOG_RANGES,
   MONITOR_RANGES,
@@ -36,7 +36,11 @@ const slot = (column: typeof metrics.at | typeof uptimeChecks.at, seconds: numbe
     Number,
   );
 
-const toIncident = (row: typeof incidents.$inferSelect): Incident => ({
+export const toIncident = (
+  row: typeof incidents.$inferSelect,
+  projectId: string | null,
+): Incident => ({
+  projectId,
   id: row.id,
   kind: row.kind as IncidentKind,
   targetId: row.targetId,
@@ -91,7 +95,7 @@ export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): P
       const range = readRange(request.query.range);
       const { ms, bucket } = RANGES[range];
       const since = new Date(Date.now() - ms);
-      const [rows, uptime, apps, dbs, server, recent] = await Promise.all([
+      const [rows, uptime, apps, dbs, server, recent, addresses] = await Promise.all([
         series(range),
         db
           .select({
@@ -108,6 +112,7 @@ export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): P
         loadDatabases(db, {}),
         serverStats(config.DATA_DIR),
         db.select().from(incidents).orderBy(desc(incidents.startedAt)).limit(30),
+        db.select().from(addressChecks),
       ]);
 
       const byTarget = new Map<string, MetricPoint[]>();
@@ -171,7 +176,12 @@ export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): P
         services,
         // Ongoing incidents first, then the newest.
         incidents: recent
-          .map(toIncident)
+          .map((row) =>
+            toIncident(
+              row,
+              [...apps, ...addresses].find((t) => t.id === row.targetId)?.projectId ?? null,
+            ),
+          )
           .sort((a, b) => Number(Boolean(a.resolvedAt)) - Number(Boolean(b.resolvedAt))),
       };
     },

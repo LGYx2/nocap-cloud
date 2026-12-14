@@ -44,6 +44,7 @@ const page = {
     () => import("./pages/MonitoringAlertsPage"),
     "MonitoringAlertsPage",
   ),
+  incident: lazyRouteComponent(() => import("./pages/IncidentPage"), "IncidentPage"),
   git: lazyRouteComponent(() => import("./pages/GitPage"), "GitPage"),
   security: lazyRouteComponent(() => import("./pages/SecurityPage"), "SecurityPage"),
   activity: lazyRouteComponent(() => import("./pages/ActivityPage"), "ActivityPage"),
@@ -235,6 +236,12 @@ const monitoringAlertsRoute = createRoute({
   component: page.monitoringAlerts,
 });
 
+const incidentRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/monitoring/incidents/$incidentId",
+  component: page.incident,
+});
+
 const gitRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/git",
@@ -293,6 +300,7 @@ export const router = createRouter({
       monitoringLogsRoute,
       monitoringUptimeRoute,
       monitoringAlertsRoute,
+      incidentRoute,
       gitRoute,
       securityRoute,
       activityRoute,

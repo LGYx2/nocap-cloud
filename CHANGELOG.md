@@ -62,6 +62,8 @@ All notable changes to this project are documented here. The format follows
 - Alerts page: rules for apps that stop answering, failed deployments, disk, memory, CPU and words
   in the log, for the whole server, a project or one app. Alerts go to Slack, Discord, Telegram or
   any webhook, with quiet hours at night. A webhook saved before keeps working.
+- A page for each incident: what happened step by step, the log of those minutes, a probable cause
+  when the readings show one, a note, and a report to download.
 - Containers keep at most 60 MB of log each, so an app that writes a lot cannot fill the disk.
 
 ### Security

@@ -1,7 +1,13 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { alertChannels, metrics, uptimeDays } from "@nocap/db";
-import type { AlertRule, AlertSettings, Application, UptimeOverview } from "@nocap/shared";
+import type {
+  AlertRule,
+  AlertSettings,
+  Application,
+  IncidentReport,
+  UptimeOverview,
+} from "@nocap/shared";
 import { isQuiet } from "../src/alerts";
 import { dayOf } from "../src/monitor";
 import { short } from "../src/runtime";
@@ -269,6 +275,68 @@ describe("alert rules", () => {
     expect(isQuiet(night, new Date("2026-06-01T04:59:00Z"))).toBe(true);
     expect(isQuiet(night, new Date("2026-06-01T05:00:00Z"))).toBe(false);
     expect(isQuiet({ ...night, enabled: false }, new Date("2026-06-01T20:30:00Z"))).toBe(false);
+  });
+});
+
+describe("one incident", () => {
+  const report = async (id: string): Promise<IncidentReport> =>
+    (await call("GET", `/api/monitoring/incidents/${id}`)).json();
+  const newest = async () => (await call("GET", "/api/monitoring")).json().incidents[0];
+
+  it("tells what happened step by step, with the log of those minutes", async () => {
+    const app = await deployedApp();
+    await call("PATCH", `/api/applications/${app.id}`, { memoryMb: 130 });
+    const container = (await t.runtime.containers(app.id))[0]?.id ?? "";
+    const now = Date.now();
+    const line = (ms: number, text: string) =>
+      `${new Date(now + ms).toISOString().replace("Z", "000000Z")} ${text}`;
+    t.runtime.output.set(
+      container,
+      [line(-3_600_000, "an hour before"), line(-30_000, "ERROR no memory")].join("\n"),
+    );
+    t.down.add(short(app.id));
+    await t.monitor.tick(new Date(now));
+    await t.monitor.tick(new Date(now + 60_000));
+    const open = await newest();
+    expect(open.projectId).toBe(projectId);
+    t.down.clear();
+    await t.monitor.tick(new Date(now + 180_000));
+
+    const data = await report(open.id);
+    expect(data.events.map((e) => e.title)).toEqual([
+      "A new version went live",
+      "Docs used almost all of its memory",
+      "No answer",
+      "Incident opened",
+      "It answered again",
+    ]);
+    expect(data).toMatchObject({ missed: 2, memoryFull: true, app: { name: "Docs" } });
+    expect(data.deployment).not.toBeNull();
+    expect(data.lines.map((l) => l.text)).toEqual(["ERROR no memory"]);
+  });
+
+  it("shows an incident of the server, and of an app that is gone", async () => {
+    t.server.disk = 0.97;
+    await t.monitor.tick();
+    expect(await report((await newest()).id)).toMatchObject({
+      app: null,
+      missed: null,
+      lines: [],
+      events: [{ title: "Incident opened", detail: "97% of the disk is in use." }],
+    });
+    expect((await call("GET", "/api/monitoring/incidents/nope")).statusCode).toBe(404);
+  });
+
+  it("keeps a note, and clears it", async () => {
+    t.server.disk = 0.97;
+    await t.monitor.tick();
+    const { id } = await newest();
+    const put = (note: string) => call("PUT", `/api/monitoring/incidents/${id}/note`, { note });
+    await put("  Old images. Clean up every week. ");
+    expect((await report(id)).note).toBe("Old images. Clean up every week.");
+    await put("");
+    expect((await report(id)).note).toBeNull();
+    expect((await put("x".repeat(2001))).statusCode).toBe(400);
   });
 });
 

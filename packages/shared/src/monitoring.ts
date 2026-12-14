@@ -49,6 +49,8 @@ export interface Incident {
   kind: IncidentKind;
   /** Application the incident is about, when there is one. */
   targetId: string | null;
+  /** Null for the server, and for what was deleted since. */
+  projectId: string | null;
   title: string;
   detail: string | null;
   startedAt: string;
@@ -273,3 +275,30 @@ export interface ServiceLogs {
   /** Names of services whose log could not be read. */
   unread: string[];
 }
+
+// ---------------------------------------------------------------- one incident
+
+export interface IncidentEvent {
+  at: string;
+  tone: "bad" | "warn" | "good" | "plain";
+  title: string;
+  detail: string | null;
+}
+
+export interface IncidentReport {
+  incident: Incident;
+  note: string | null;
+  app: { id: string; name: string; memoryMb: number | null } | null;
+  /** Checks without an answer. Null when the incident is not about answers. */
+  missed: number | null;
+  /** A version that went live shortly before it started. */
+  deployment: { id: string; at: string } | null;
+  /** The app was close to its memory limit when it started. */
+  memoryFull: boolean;
+  events: IncidentEvent[];
+  /** What the app wrote from a few minutes before until just after. */
+  lines: ServiceLogLine[];
+  cut: boolean;
+}
+
+export const incidentNoteSchema = z.object({ note: z.string().trim().max(2000) });
