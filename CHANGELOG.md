@@ -68,6 +68,8 @@ All notable changes to this project are documented here. The format follows
   most visited pages and where visitors come from. Counted from the server's own log, without
   cookies or a script in your site, and visitor addresses are not stored. Alert rules can watch
   errors and slow answers.
+- Shared variables: set a value once in a project and every app in it gets it on its next deploy. An
+  app that sets the same name keeps its own value.
 - Go back to a version of an app that was live before, from its Deployments tab. It takes seconds:
   nothing is built, and the variables and the database stay as they are.
 - Containers keep at most 60 MB of log each, so an app that writes a lot cannot fill the disk.

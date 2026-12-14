@@ -9,6 +9,7 @@ import type {
   Domain,
   EnvVar,
   LinkedVariable,
+  SharedVar,
   ManagedDatabase,
   AlertSettings,
   CertificateStatus,
@@ -131,7 +132,16 @@ export const domainsQuery = (id: string) =>
 export const envQuery = (id: string) =>
   queryOptions({
     queryKey: ["application", id, "env"],
-    queryFn: () => api<{ vars: EnvVar[]; linked: LinkedVariable[] }>(`/api/applications/${id}/env`),
+    queryFn: () =>
+      api<{ vars: EnvVar[]; linked: LinkedVariable[]; shared: string[] }>(
+        `/api/applications/${id}/env`,
+      ),
+  });
+
+export const sharedVarsQuery = (project: string) =>
+  queryOptions({
+    queryKey: ["projects", project, "variables"],
+    queryFn: () => api<{ vars: SharedVar[] }>(`/api/projects/${project}/variables`),
   });
 
 export const appLogsQuery = (id: string, follow: boolean) =>

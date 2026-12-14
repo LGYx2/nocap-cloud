@@ -9,6 +9,7 @@ import {
   domains,
   envVars,
   projects,
+  sharedVars,
 } from "@nocap/db";
 import {
   applicationInputSchema,
@@ -27,6 +28,7 @@ import { secretBox } from "../crypto";
 import { GO_BACK } from "../deployer";
 import { repoFullName } from "../git";
 import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
+import { sealVariables } from "../variables";
 import {
   findApplication,
   findDeployment,
@@ -410,9 +412,15 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       .from(envVars)
       .where(eq(envVars.applicationId, current.id))
       .orderBy(envVars.key);
+    const shared = await db
+      .select({ key: sharedVars.key })
+      .from(sharedVars)
+      .where(eq(sharedVars.projectId, current.projectId))
+      .orderBy(sharedVars.key);
     return {
       vars: rows.map((row) => ({ key: row.key, value: null })),
       linked: await linkedVariables(current.id),
+      shared: shared.map((row) => row.key),
     };
   });
 
@@ -450,23 +458,13 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       await recent(request);
       const box = secretBox(config.NOCAP_SECRET);
       await db.transaction(async (tx) => {
-        const saved = new Map(
-          (await tx.select().from(envVars).where(eq(envVars.applicationId, current.id))).map(
-            (row) => [row.key, row.valueEnc],
-          ),
-        );
-        // The panel does not know the values it has not shown, so it sends only the names.
-        const unknown = input.vars.find((v) => v.value == null && !saved.has(v.key));
-        if (unknown) throw new HttpError(400, `Enter a value for ${unknown.key}.`);
+        const saved = await tx.select().from(envVars).where(eq(envVars.applicationId, current.id));
+        const values = sealVariables(input.vars, saved, box);
         await tx.delete(envVars).where(eq(envVars.applicationId, current.id));
-        if (input.vars.length > 0) {
-          await tx.insert(envVars).values(
-            input.vars.map((v) => ({
-              applicationId: current.id,
-              key: v.key,
-              valueEnc: v.value == null ? (saved.get(v.key) ?? "") : box.seal(v.value),
-            })),
-          );
+        if (values.length > 0) {
+          await tx
+            .insert(envVars)
+            .values(values.map((value) => ({ ...value, applicationId: current.id })));
         }
       });
       await record(request, "env.updated", current.id, {

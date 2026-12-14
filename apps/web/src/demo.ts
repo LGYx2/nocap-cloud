@@ -37,6 +37,7 @@ import {
   type PublicUser,
   type SecurityOverview,
   type SessionInfo,
+  type SharedVar,
 } from "@nocap/shared";
 import { DATABASE_ENGINES, stackFromImage, type StackId } from "@nocap/shared/catalog";
 import { logLevel } from "@nocap/shared/log-level";
@@ -50,7 +51,7 @@ import {
   canGoBack,
 } from "@nocap/shared/constants";
 
-const STORAGE_KEY = "nocap-demo-v9";
+const STORAGE_KEY = "nocap-demo-v10";
 
 const DEMO_GITHUB: GitProvider = {
   id: "9a000000-0000-4000-8000-000000000001",
@@ -118,6 +119,8 @@ export interface DemoState {
   watch: DemoWatch;
   domains: Domain[];
   env: Record<string, Array<{ key: string; value: string }>>;
+  /** Shared variables of each project. */
+  sharedVars: Record<string, Array<{ key: string; value: string }>>;
   providers: GitProvider[];
   panelUrl: string | null;
   security: Omit<SecurityOverview, "sessions" | "passkeysAvailable"> & { allowed: string[] };
@@ -462,10 +465,28 @@ export function seedState(now = Date.now()): DemoState {
       ],
       [ingest]: [{ key: "KAFKA_BROKERS", value: "kafka:9092" }],
     },
+    sharedVars: {
+      [P.meridian]: [
+        { key: "API_URL", value: "https://api.meridian.dev" },
+        { key: "LOG_LEVEL", value: "warn" },
+        { key: "SUPPORT_EMAIL", value: "help@meridian.dev" },
+      ],
+    },
     ...demoSecurity(now),
     confirmedAt: 0,
     confirmationUnused: false,
   };
+}
+
+/** The new list of variables. One without a value keeps the value it had. */
+function keepValues(
+  vars: Array<{ key: string; value?: string | null }>,
+  saved: Array<{ key: string; value: string }> = [],
+): Array<{ key: string; value: string }> {
+  const old = new Map(saved.map((v) => [v.key, v.value]));
+  return vars
+    .map(({ key, value }) => ({ key, value: value ?? old.get(key) ?? "" }))
+    .sort((a, b) => a.key.localeCompare(b.key));
 }
 
 export function loadState(): DemoState {
@@ -567,6 +588,7 @@ function script(
   domains: string[],
   envCount: number,
   linked: string[],
+  shared: string[],
 ): Script {
   const lines: Array<[number, string]> = [[0, `Deployment ${d.id.slice(0, 8)} of ${app.name}`]];
   let t = 300;
@@ -623,6 +645,7 @@ function script(
     add(400, "#9 exporting to image");
     add(500, `#9 naming to docker.io/nocap/${app.id.slice(0, 8)}:${d.id.slice(0, 8)} done`);
   }
+  if (shared.length) add(200, `Shared variables: ${shared.join(", ")}`);
   if (linked.length) add(200, `Linked databases: ${linked.join(", ")}`);
   if (app.releaseCommand && d.trigger === "go_back") {
     add(200, "The release command is not run. The database stays as it is.");
@@ -662,7 +685,11 @@ function scriptFor(state: DemoState, d: DemoDeployment): Script {
   const linked = (state.links ?? [])
     .filter((l) => l.applicationId === app.id)
     .map((l) => l.variable);
-  return script(app, d, hosts, (state.env[app.id]?.length ?? 0) + linked.length, linked);
+  const own = (state.env[app.id] ?? []).map((v) => v.key);
+  const shared = (state.sharedVars[app.projectId] ?? [])
+    .map((v) => v.key)
+    .filter((key) => !own.includes(key) && !linked.includes(key));
+  return script(app, d, hosts, own.length + linked.length + shared.length, linked, shared);
 }
 
 /** Moves every playing deployment forward to `now`. */
@@ -1151,6 +1178,8 @@ const CONFIRM_ONCE = [
 ];
 const CONFIRM_RECENT = [
   /^(GET|POST) \/api\/applications\/[^/]+\/deploy-token$/,
+  /^POST \/api\/projects\/[^/]+\/variables\/reveal$/,
+  /^PUT \/api\/projects\/[^/]+\/variables$/,
   /^POST \/api\/applications\/[^/]+\/env\/reveal$/,
   /^PUT \/api\/applications\/[^/]+\/env$/,
   /^GET \/api\/databases\/[^/]+\/connection$/,
@@ -1352,6 +1381,30 @@ export function handle(
       },
     });
   }
+
+  // ---- shared variables
+  const ofProject = /^\/api\/projects\/([^/]+)\/variables(\/reveal)?$/.exec(path);
+  if (ofProject) {
+    const id = ofProject[1] ?? "";
+    if (!state.projects.some((p) => p.id === id)) return fail(404, "Project not found");
+    if (ofProject[2]) return ok({ vars: state.sharedVars[id] ?? [] });
+    if (method === "PUT") {
+      const input = parse(envVarsSchema, body);
+      if (isResponse(input)) return input;
+      state.sharedVars[id] = keepValues(input.vars, state.sharedVars[id]);
+    }
+    const apps = state.apps.filter((a) => a.projectId === id);
+    const sets = (app: string, key: string) =>
+      (state.env[app] ?? []).some((v) => v.key === key) ||
+      linkedVariables(state, app).some((l) => l.variable === key);
+    const vars: SharedVar[] = (state.sharedVars[id] ?? []).map(({ key }) => ({
+      key,
+      value: null,
+      usedBy: apps.filter((a) => !sets(a.id, key)).map((a) => a.name),
+    }));
+    return ok({ vars });
+  }
+
   if (route === "GET /api/git-providers") return ok({ providers: state.providers });
   if (route === "POST /api/git-providers/github/manifest") {
     // The real panel goes to GitHub here. The demo adds a sample account instead.
@@ -1785,7 +1838,8 @@ export function handle(
 
     if (sub === "env" && method === "GET") {
       const vars = (state.env[app.id] ?? []).map((v) => ({ key: v.key, value: null }));
-      return ok({ vars, linked: linkedVariables(state, app.id) });
+      const shared = (state.sharedVars[app.projectId] ?? []).map((v) => v.key);
+      return ok({ vars, linked: linkedVariables(state, app.id), shared });
     }
     if (sub === "env/reveal" && method === "POST") return ok({ vars: state.env[app.id] ?? [] });
     if (sub === "env" && method === "PUT") {
@@ -1799,12 +1853,8 @@ export function handle(
           `${clash.key} comes from a linked database. Unlink it first or use another name.`,
         );
       }
-      const saved = new Map((state.env[app.id] ?? []).map((v) => [v.key, v.value]));
-      const vars = input.vars.map((v) => ({
-        key: v.key,
-        value: v.value ?? saved.get(v.key) ?? "",
-      }));
-      state.env[app.id] = vars.sort((a, b) => a.key.localeCompare(b.key));
+      const vars = keepValues(input.vars, state.env[app.id]);
+      state.env[app.id] = vars;
       return ok({ vars: vars.map((v) => ({ key: v.key, value: null })) });
     }
   }

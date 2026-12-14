@@ -1,6 +1,6 @@
 /** Pages of one project, as listed in its sidebar. */
 export type ProjectSection =
-  "services" | "deployments" | "domains" | "databases" | "monitoring" | "settings";
+  "services" | "deployments" | "domains" | "databases" | "monitoring" | "variables" | "settings";
 
 const MONITORING_PAGES = [
   "/monitoring",
@@ -19,6 +19,7 @@ export function projectSection(path: string): ProjectSection {
   if (path.startsWith("/databases")) return "databases";
   if (path.startsWith("/monitoring")) return "monitoring";
   if (/^\/projects\/[^/]+\/domains/.test(path)) return "domains";
+  if (/^\/projects\/[^/]+\/variables/.test(path)) return "variables";
   if (/^\/projects\/[^/]+\/settings/.test(path)) return "settings";
   return "services";
 }

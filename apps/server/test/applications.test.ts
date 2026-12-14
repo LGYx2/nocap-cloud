@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { envVars } from "@nocap/db";
+import { envVars, sessions, sharedVars } from "@nocap/db";
 import type { Application, Deployment } from "@nocap/shared";
 import { traefikLabels } from "../src/runtime";
 import { admin, confirm, createTestApp, sessionCookie, type TestContext } from "./helpers";
@@ -191,6 +191,45 @@ describe("deployments", () => {
     // The version it left can come back too. The one that is live again cannot.
     expect((await goBack(first.id)).statusCode).toBe(409);
     expect((await goBack(second.id)).statusCode).toBe(202);
+  });
+
+  it("gives every app the project's shared variables, and its own value wins", async () => {
+    const web = await createGitApp();
+    const docs = await createGitApp({ name: "Docs" });
+    const url = `/api/projects/${projectId}/variables`;
+    const vars = [
+      { key: "API_URL", value: "https://api.acme.example" },
+      { key: "SUPPORT_EMAIL", value: "help@acme.example" },
+    ];
+    await t.db.update(sessions).set({ confirmedAt: new Date(0) });
+    expect((await call("PUT", url, { vars })).statusCode).toBe(403);
+    expect((await call("POST", `${url}/reveal`)).statusCode).toBe(403);
+    await confirm(t);
+    await call("PUT", `/api/applications/${docs.id}/env`, {
+      vars: [{ key: "API_URL", value: "own" }],
+    });
+    const saved = await call("PUT", url, { vars });
+    expect(saved.json().vars).toEqual([
+      { key: "API_URL", value: null, usedBy: ["Storefront"] },
+      { key: "SUPPORT_EMAIL", value: null, usedBy: ["Docs", "Storefront"] },
+    ]);
+    expect((await t.db.select().from(sharedVars))[0]?.valueEnc).not.toContain("acme");
+
+    await deploy(web.id);
+    expect(t.runtime.runs.at(-1)?.env).toMatchObject({ API_URL: vars[0]?.value });
+    await deploy(docs.id);
+    expect(t.runtime.runs.at(-1)?.env).toMatchObject({
+      API_URL: "own",
+      SUPPORT_EMAIL: "help@acme.example",
+    });
+
+    // A name without a value keeps the saved one. A new name needs a value.
+    const keep = await call("PUT", url, { vars: [{ key: "API_URL" }] });
+    expect(keep.statusCode).toBe(200);
+    expect((await call("POST", `${url}/reveal`)).json().vars).toEqual([vars[0]]);
+    expect((await call("PUT", url, { vars: [{ key: "NEW" }] })).statusCode).toBe(400);
+    const env = (await call("GET", `/api/applications/${web.id}/env`)).json();
+    expect(env.shared).toEqual(["API_URL"]);
   });
 
   it("does not go back to a failed version or to an image that is gone", async () => {

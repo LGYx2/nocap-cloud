@@ -285,6 +285,22 @@ export const envVars = pgTable(
   (t) => [uniqueIndex("env_vars_app_key_unique").on(t.applicationId, t.key)],
 );
 
+/** Variables every app of a project gets, unless the app sets the same name itself. */
+export const sharedVars = pgTable(
+  "shared_vars",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    valueEnc: text("value_enc").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("shared_vars_project_key_unique").on(t.projectId, t.key)],
+);
+
 export const databaseEngineEnum = pgEnum("database_engine", [
   "postgres",
   "mysql",

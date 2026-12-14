@@ -46,6 +46,8 @@ const TEXT: Record<string, string> = {
   "domain.deleted": "Removed the domain *",
   "env.viewed": "Showed the variable values of *",
   "env.updated": "Changed the variables of *",
+  "shared_vars.viewed": "Showed the shared variables of *",
+  "shared_vars.updated": "Changed the shared variables of *",
   "database.created": "Created the database *",
   "database.deleted": "Deleted the database *",
   "database.start": "Started the database *",

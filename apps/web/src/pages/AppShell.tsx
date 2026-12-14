@@ -13,6 +13,7 @@ import {
   FolderIcon,
   GitBranchIcon,
   GlobeIcon,
+  KeyIcon,
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
@@ -68,16 +69,24 @@ const main = [
   },
 ];
 
-/** Pages of the open project. They replace the main ones while you are inside it. */
-const inProject: Array<{ section: ProjectSection; label: string; short: string; icon: IconType }> =
-  [
-    { section: "services", label: "Services", short: "Services", icon: BoxIcon },
-    { section: "deployments", label: "Deployments", short: "Deploys", icon: RocketIcon },
-    { section: "domains", label: "Domains", short: "Domains", icon: GlobeIcon },
-    { section: "databases", label: "Databases", short: "Databases", icon: DatabaseIcon },
-    { section: "monitoring", label: "Monitoring", short: "Monitor", icon: ActivityIcon },
-    { section: "settings", label: "Project settings", short: "Settings", icon: SettingsIcon },
-  ];
+/**
+ * Pages of the open project. They replace the main ones while you are inside it. On phones,
+ * shared variables are linked from the project's settings.
+ */
+const inProject: Array<{
+  section: ProjectSection;
+  label: string;
+  short?: string;
+  icon: IconType;
+}> = [
+  { section: "services", label: "Services", short: "Services", icon: BoxIcon },
+  { section: "deployments", label: "Deployments", short: "Deploys", icon: RocketIcon },
+  { section: "domains", label: "Domains", short: "Domains", icon: GlobeIcon },
+  { section: "databases", label: "Databases", short: "Databases", icon: DatabaseIcon },
+  { section: "monitoring", label: "Monitoring", short: "Monitor", icon: ActivityIcon },
+  { section: "variables", label: "Shared variables", icon: KeyIcon },
+  { section: "settings", label: "Project settings", short: "Settings", icon: SettingsIcon },
+];
 
 const themes: Array<{ value: Theme; label: string; icon: IconType }> = [
   { value: "system", label: "System", icon: MonitorIcon },

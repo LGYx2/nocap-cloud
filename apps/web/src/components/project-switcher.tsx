@@ -63,6 +63,8 @@ export function projectLink(project: string, section: ProjectSection) {
       return linkOptions({ to: "/monitoring", search: { project } });
     case "domains":
       return linkOptions({ to: "/projects/$projectId/domains", params: { projectId: project } });
+    case "variables":
+      return linkOptions({ to: "/projects/$projectId/variables", params: { projectId: project } });
     case "settings":
       return linkOptions({ to: "/projects/$projectId/settings", params: { projectId: project } });
     default:

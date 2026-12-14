@@ -1,10 +1,26 @@
 import { countDistinct, desc, eq, getTableColumns } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
-import { applications, databases, projects, type Database } from "@nocap/db";
-import { projectInputSchema, projectUpdateSchema, type Project } from "@nocap/shared";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import {
+  applications,
+  databaseLinks,
+  databases,
+  envVars,
+  projects,
+  sharedVars,
+  type Database,
+} from "@nocap/db";
+import {
+  envVarsSchema,
+  projectInputSchema,
+  projectUpdateSchema,
+  type Project,
+  type SharedVar,
+} from "@nocap/shared";
 import { audit } from "../audit";
+import { secretBox } from "../crypto";
 import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
 import { projectNetwork } from "../runtime";
+import { sealVariables } from "../variables";
 import type { AppContext } from "../app";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -49,7 +65,7 @@ async function findProject(db: Database, id: string): Promise<Project> {
 }
 
 export async function projectRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
-  const { db, runtime, databases: service } = ctx;
+  const { db, config, runtime, databases: service } = ctx;
 
   app.get("/api/projects", { preHandler: requireAuth }, async () => {
     const rows = await selectProjects(db);
@@ -111,6 +127,112 @@ export async function projectRoutes(app: FastifyInstance, ctx: AppContext): Prom
         );
       }
       return { project: await findProject(db, current.id) };
+    },
+  );
+
+  // ---------------------------------------------------------------- shared variables
+
+  const { recent } = confirmGuards(db);
+
+  /** Names only, like an app's own variables, with the apps that get each one. */
+  async function sharedVariables(projectId: string): Promise<SharedVar[]> {
+    const rows = await db
+      .select({ key: sharedVars.key })
+      .from(sharedVars)
+      .where(eq(sharedVars.projectId, projectId))
+      .orderBy(sharedVars.key);
+    const apps = await db
+      .select({ id: applications.id, name: applications.name })
+      .from(applications)
+      .where(eq(applications.projectId, projectId))
+      .orderBy(applications.name);
+    const own = await db
+      .select({ app: envVars.applicationId, key: envVars.key })
+      .from(envVars)
+      .innerJoin(applications, eq(applications.id, envVars.applicationId))
+      .where(eq(applications.projectId, projectId));
+    const linked = await db
+      .select({ app: databaseLinks.applicationId, key: databaseLinks.variable })
+      .from(databaseLinks)
+      .innerJoin(applications, eq(applications.id, databaseLinks.applicationId))
+      .where(eq(applications.projectId, projectId));
+    const taken = new Set([...own, ...linked].map((row) => `${row.app} ${row.key}`));
+    return rows.map(({ key }) => ({
+      key,
+      value: null,
+      usedBy: apps.filter((a) => !taken.has(`${a.id} ${key}`)).map((a) => a.name),
+    }));
+  }
+
+  const note = (request: FastifyRequest, action: string, project: Project, keys?: string[]) =>
+    audit(
+      db,
+      {
+        action,
+        userId: request.user?.id,
+        targetType: "project",
+        targetId: project.id,
+        metadata: { name: project.name, keys },
+        ip: request.ip,
+      },
+      request.log,
+    );
+
+  app.get<{ Params: { id: string } }>(
+    "/api/projects/:id/variables",
+    { preHandler: requireAuth },
+    async (request) => {
+      const current = await findProject(db, request.params.id);
+      return { vars: await sharedVariables(current.id) };
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    "/api/projects/:id/variables/reveal",
+    { preHandler: [requireAuth, recent] },
+    async (request) => {
+      const current = await findProject(db, request.params.id);
+      const rows = await db
+        .select()
+        .from(sharedVars)
+        .where(eq(sharedVars.projectId, current.id))
+        .orderBy(sharedVars.key);
+      await note(request, "shared_vars.viewed", current);
+      if (rows.length === 0) return { vars: [] };
+      const box = secretBox(config.NOCAP_SECRET);
+      return { vars: rows.map((row) => ({ key: row.key, value: box.open(row.valueEnc) })) };
+    },
+  );
+
+  app.put<{ Params: { id: string } }>(
+    "/api/projects/:id/variables",
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const input = parseBody(envVarsSchema, request, reply);
+      if (!input) return;
+      const current = await findProject(db, request.params.id);
+      await recent(request);
+      const box = secretBox(config.NOCAP_SECRET);
+      await db.transaction(async (tx) => {
+        const saved = await tx
+          .select()
+          .from(sharedVars)
+          .where(eq(sharedVars.projectId, current.id));
+        const values = sealVariables(input.vars, saved, box);
+        await tx.delete(sharedVars).where(eq(sharedVars.projectId, current.id));
+        if (values.length > 0) {
+          await tx
+            .insert(sharedVars)
+            .values(values.map((value) => ({ ...value, projectId: current.id })));
+        }
+      });
+      await note(
+        request,
+        "shared_vars.updated",
+        current,
+        input.vars.map((v) => v.key),
+      );
+      return { vars: await sharedVariables(current.id) };
     },
   );
 

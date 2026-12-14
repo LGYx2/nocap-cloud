@@ -1,10 +1,10 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import type { Project } from "@nocap/shared";
 import { type FormEvent, useState } from "react";
 import { api } from "../api";
 import { Dialog } from "../components/dialog";
-import { TrashIcon } from "../components/icons";
+import { ChevronRightIcon, KeyIcon, TrashIcon } from "../components/icons";
 import { Panel } from "../components/panel";
 import { Alert, Button, Field } from "../components/ui";
 import { plural } from "../lib/format";
@@ -33,6 +33,20 @@ export function ProjectSettingsPage() {
           <Panel title="General">
             <ProjectForm project={project} />
           </Panel>
+          <Link
+            to="/projects/$projectId/variables"
+            params={{ projectId: project.id }}
+            className="group flex items-center gap-3.5 rounded-2xl border bg-card px-5 py-3.5"
+          >
+            <KeyIcon className="size-[18px] shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium">Shared variables</span>
+              <span className="block text-[13px] text-muted-foreground">
+                Values that every app in {project.name} can use
+              </span>
+            </span>
+            <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+          </Link>
           <DeleteProject project={project} />
         </div>
       )}

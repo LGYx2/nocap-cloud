@@ -218,6 +218,11 @@ export interface EnvVar {
   value: string | null;
 }
 
+/** A variable of a project, and the apps that get it: those without their own value for it. */
+export interface SharedVar extends EnvVar {
+  usedBy: string[];
+}
+
 /** A variable the app gets from a linked database on every deploy. */
 export interface LinkedVariable {
   linkId: string;

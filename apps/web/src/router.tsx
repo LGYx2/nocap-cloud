@@ -27,6 +27,10 @@ const page = {
     () => import("./pages/ProjectSettingsPage"),
     "ProjectSettingsPage",
   ),
+  sharedVariables: lazyRouteComponent(
+    () => import("./pages/SharedVariablesPage"),
+    "SharedVariablesPage",
+  ),
   application: lazyRouteComponent(() => import("./pages/ApplicationPage"), "ApplicationPage"),
   deployments: lazyRouteComponent(() => import("./pages/DeploymentsPage"), "DeploymentsPage"),
   databases: lazyRouteComponent(() => import("./pages/DatabasesPage"), "DatabasesPage"),
@@ -169,6 +173,12 @@ const projectSettingsRoute = createRoute({
   component: page.projectSettings,
 });
 
+const sharedVariablesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/projects/$projectId/variables",
+  component: page.sharedVariables,
+});
+
 /** Lists of the whole server that can show one project: ?project=id. */
 const projectFilter = (search: Record<string, unknown>): { project?: string } => ({
   project: typeof search.project === "string" ? search.project : undefined,
@@ -303,6 +313,7 @@ export const router = createRouter({
       projectRoute,
       projectDomainsRoute,
       projectSettingsRoute,
+      sharedVariablesRoute,
       applicationRoute,
       deploymentsRoute,
       databasesRoute,

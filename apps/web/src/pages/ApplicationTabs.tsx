@@ -2,14 +2,13 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { Application, ApplicationUpdate, EnvVar } from "@nocap/shared";
 import { RELEASE_PRESETS } from "@nocap/shared/catalog";
-import { type ChangeEvent, useEffect, useState } from "react";
+import { type ChangeEvent, useState } from "react";
 import { api, ApiRequestError } from "../api";
 import { Dialog } from "../components/dialog";
 import {
   CheckIcon,
   DatabaseIcon,
   EyeIcon,
-  EyeOffIcon,
   KeyIcon,
   PlusIcon,
   TrashIcon,
@@ -18,6 +17,13 @@ import { CodeValue } from "../components/code";
 import { AddDomain, AppDomains, DnsHelp } from "../components/domains";
 import { CopyButton, Panel } from "../components/panel";
 import { Alert, Button, Field } from "../components/ui";
+import {
+  NameInput,
+  SaveVariables,
+  ShowValues,
+  useVariables,
+  ValueInput,
+} from "../components/variables";
 import { envQuery, queryClient, refreshApps, settingsQuery } from "../queries";
 
 const fieldError = (error: unknown, name: string) =>
@@ -39,11 +45,6 @@ export function DomainsTab({ app }: { app: Application }) {
 
 // ---------------------------------------------------------------- environment
 
-/** `value` is null while it is saved on the server and not shown. */
-type Row = EnvVar & { id: number };
-let nextRow = 1;
-const toRows = (vars: EnvVar[]): Row[] => vars.map((v) => ({ ...v, id: nextRow++ }));
-
 /** Reads KEY=value lines, as in a .env file. Quotes around values are removed. */
 export function parseDotenv(text: string): Array<{ key: string; value: string }> {
   const vars: Array<{ key: string; value: string }> = [];
@@ -61,77 +62,23 @@ export function parseDotenv(text: string): Array<{ key: string; value: string }>
 
 export function EnvironmentTab({ app }: { app: Application }) {
   const { data, isPending, error } = useQuery(envQuery(app.id));
-  const [rows, setRows] = useState<Row[]>([]);
-  const [reveal, setReveal] = useState(false);
-  /** Saved values, once they were shown. */
-  const [known, setKnown] = useState<Record<string, string>>({});
+  const form = useVariables<{ vars: EnvVar[] }>(
+    `/api/applications/${app.id}/env`,
+    data?.vars,
+    ({ vars }) =>
+      queryClient.setQueryData(envQuery(app.id).queryKey, (old) => ({
+        linked: old?.linked ?? [],
+        shared: old?.shared ?? [],
+        vars,
+      })),
+  );
   const [importing, setImporting] = useState(false);
   const [paste, setPaste] = useState("");
-  const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    if (!data) return;
-    setRows(toRows(data.vars));
-    setKnown({});
-    setReveal(false);
-  }, [data]);
-
   const linked = data?.linked ?? [];
-  const savedVars = data?.vars ?? [];
-  const isSaved = (key: string) => savedVars.some((v) => v.key === key);
-  const dirty =
-    rows.map((r) => r.key).join("\n") !== savedVars.map((v) => v.key).join("\n") ||
-    rows.some((r) => r.value !== null && r.value !== known[r.key]);
-
-  const show = useMutation({
-    mutationFn: () =>
-      api<{ vars: Array<{ key: string; value: string }> }>(
-        `/api/applications/${app.id}/env/reveal`,
-        { method: "POST" },
-      ),
-    onSuccess: ({ vars }) => {
-      const values = Object.fromEntries(vars.map((v) => [v.key, v.value]));
-      setKnown(values);
-      setRows((current) => current.map((r) => ({ ...r, value: r.value ?? values[r.key] ?? null })));
-      setReveal(true);
-    },
-  });
-  /** Takes the saved values out of the page again, and keeps what was typed. */
-  const hide = () => {
-    setRows((current) =>
-      current.map((r) => (r.value === known[r.key] ? { ...r, value: null } : r)),
-    );
-    setKnown({});
-    setReveal(false);
-  };
-  const toggleValues = () => {
-    if (reveal) hide();
-    else if (rows.some((r) => r.value === null)) show.mutate();
-    else setReveal(true);
-  };
-
-  const save = useMutation({
-    mutationFn: () =>
-      api<{ vars: EnvVar[] }>(`/api/applications/${app.id}/env`, {
-        method: "PUT",
-        body: {
-          vars: rows
-            .filter((r) => r.key.trim())
-            .map(({ key, value }) => ({ key: key.trim(), value })),
-        },
-      }),
-    onSuccess: async ({ vars }) => {
-      queryClient.setQueryData(envQuery(app.id).queryKey, (old) => ({
-        vars,
-        linked: old?.linked ?? [],
-      }));
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2500);
-    },
-  });
-
-  const update = (id: number, change: Partial<EnvVar>) =>
-    setRows((current) => current.map((row) => (row.id === id ? { ...row, ...change } : row)));
+  // A name set here, or by a linked database, wins over the shared one.
+  const shared = (data?.shared ?? []).filter(
+    (key) => !form.rows.some((r) => r.key === key) && !linked.some((l) => l.variable === key),
+  );
 
   if (error) return <Alert>{error.message}</Alert>;
 
@@ -141,55 +88,17 @@ export function EnvironmentTab({ app }: { app: Application }) {
         <Panel
           title="Environment variables"
           description="Passed to the app when it starts. Values are encrypted on the server."
-          footer={
-            <>
-              {saved ? (
-                <span className="mr-auto inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-                  <CheckIcon className="size-3.5" />
-                  Saved. Redeploy to apply.
-                </span>
-              ) : (save.error ?? show.error) ? (
-                <span className="mr-auto text-sm text-destructive">
-                  {(save.error ?? show.error)?.message}
-                </span>
-              ) : null}
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setRows(toRows(savedVars));
-                  setKnown({});
-                  setReveal(false);
-                }}
-                disabled={!dirty}
-              >
-                Discard
-              </Button>
-              <Button onClick={() => save.mutate()} disabled={!dirty || save.isPending}>
-                {save.isPending ? "Saving…" : "Save"}
-              </Button>
-            </>
-          }
+          footer={<SaveVariables form={form} saved="Saved. Redeploy to apply." />}
         >
           <div className="mb-3 flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setRows((r) => [...r, { id: nextRow++, key: "", value: "" }])}
-            >
+            <Button variant="outline" onClick={form.add}>
               <PlusIcon />
               Add variable
             </Button>
             <Button variant="outline" onClick={() => setImporting(true)}>
               Paste .env
             </Button>
-            <Button
-              variant="ghost"
-              onClick={toggleValues}
-              disabled={show.isPending || rows.length === 0}
-              className="ml-auto"
-            >
-              {reveal ? <EyeOffIcon /> : <EyeIcon />}
-              {reveal ? "Hide values" : "Show values"}
-            </Button>
+            <ShowValues form={form} />
           </div>
 
           {linked.length > 0 ? (
@@ -216,9 +125,25 @@ export function EnvironmentTab({ app }: { app: Application }) {
               ))}
             </ul>
           ) : null}
+          {shared.length > 0 ? (
+            <p className="mb-3 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              <KeyIcon className="size-3.5 shrink-0" />
+              <span className="min-w-0 break-words">
+                <span className="font-mono text-foreground">{shared.join(", ")}</span> from{" "}
+                <Link
+                  to="/projects/$projectId/variables"
+                  params={{ projectId: app.projectId }}
+                  className="font-medium text-foreground hover:underline"
+                >
+                  Shared variables
+                </Link>
+                , set on every deploy
+              </span>
+            </p>
+          ) : null}
           {isPending ? (
             <div className="h-24 animate-pulse rounded-lg bg-muted/50" />
-          ) : rows.length === 0 ? (
+          ) : form.rows.length === 0 ? (
             <div className="flex flex-col items-center rounded-lg border border-dashed px-6 py-8 text-center">
               <KeyIcon className="size-5 text-muted-foreground" />
               <p className="mt-2 text-sm text-muted-foreground">
@@ -227,40 +152,14 @@ export function EnvironmentTab({ app }: { app: Application }) {
             </div>
           ) : (
             <ul className="space-y-2">
-              {rows.map((row) => (
+              {form.rows.map((row) => (
                 <li key={row.id} className="flex gap-2">
-                  <input
-                    aria-label="Name"
-                    value={row.key}
-                    placeholder="NAME"
-                    readOnly={row.value === null}
-                    title={row.value === null ? "Show the values to rename this" : undefined}
-                    onChange={(e) =>
-                      update(row.id, {
-                        key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"),
-                      })
-                    }
-                    className="h-9 w-2/5 min-w-0 rounded-lg border border-input bg-field px-3 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                    spellCheck={false}
-                  />
-                  <input
-                    aria-label={`Value of ${row.key || "variable"}`}
-                    value={row.value ?? ""}
-                    type={reveal ? "text" : "password"}
-                    placeholder={row.value === null ? "••••••••••••" : "value"}
-                    onChange={(e) => {
-                      // Emptying a value that was never shown goes back to keeping the saved one.
-                      const keep = !e.target.value && !reveal && isSaved(row.key);
-                      update(row.id, { value: keep ? null : e.target.value });
-                    }}
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-field px-3 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                    spellCheck={false}
-                    autoComplete="off"
-                  />
+                  <NameInput row={row} form={form} className="w-2/5" />
+                  <ValueInput row={row} form={form} />
                   <Button
                     variant="ghost"
                     aria-label={`Remove ${row.key || "variable"}`}
-                    onClick={() => setRows((r) => r.filter((x) => x.id !== row.id))}
+                    onClick={() => form.remove(row.id)}
                     className="px-2.5 text-muted-foreground hover:text-destructive"
                   >
                     <TrashIcon />
@@ -300,13 +199,7 @@ export function EnvironmentTab({ app }: { app: Application }) {
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            const parsed = parseDotenv(paste);
-            setRows((current) => {
-              const byKey = new Map(current.map((r) => [r.key, r]));
-              for (const v of parsed)
-                byKey.set(v.key, { ...v, id: byKey.get(v.key)?.id ?? nextRow++ });
-              return [...byKey.values()];
-            });
+            form.merge(parseDotenv(paste));
             setPaste("");
             setImporting(false);
           }}
