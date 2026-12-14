@@ -124,6 +124,8 @@ describe("path rules", () => {
     ["DELETE", "/networks/nocapcloud"],
     ["POST", "/networks/nocapcloud/connect"],
     ["POST", "/images/create?fromSrc=-"],
+    ["POST", "/images/create?a?&fromSrc=-"],
+    ["POST", "/containers/create?name=nocap-1a2b3c4d&name=other"],
     ["POST", "/containers/create?name=nocap-postgres"],
     ["POST", "/containers/create"],
     ["POST", "/build"],
@@ -242,12 +244,20 @@ describe("the guard in front of a daemon", () => {
     expect((await join("nocap-postgres")).status).toBe(403);
   });
 
-  const stream = (path: string) =>
+  it("does not take parameters from a form body", async () => {
+    const res = await fetch(`http://127.0.0.1:${port(guard)}/v1.47/images/create?fromImage=x`, {
+      method: "POST",
+      body: new URLSearchParams({ fromSrc: "-" }),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  const stream = (path: string, method = "POST") =>
     new Promise<string>((resolve, reject) => {
       const req = request({
         host: "127.0.0.1",
         port: port(guard),
-        method: "POST",
+        method,
         path,
         headers: { connection: "Upgrade", upgrade: "tcp" },
       });
@@ -266,5 +276,7 @@ describe("the guard in front of a daemon", () => {
     expect(await stream(`/v1.47/containers/${APP}/attach?stream=1`)).toBe("hello after input");
     expect(await stream("/v1.47/containers/nocap-postgres/attach?stream=1")).toBe("403");
     expect(await stream("/v1.47/exec/abc/start")).toBe("403");
+    // As a stream, the answer would come back with the environment variables in it.
+    expect(await stream("/v1.47/containers/nocap-postgres/json", "GET")).toBe("403");
   });
 });

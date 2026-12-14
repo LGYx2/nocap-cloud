@@ -1,7 +1,7 @@
 // Passes Docker API requests on to the real daemon after checking them against the rules.
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
-import { isStackContainer, OWN_LABELS, RefusedError, type Verdict } from "./rules";
+import { isStackContainer, mayStream, OWN_LABELS, RefusedError, type Verdict } from "./rules";
 
 export interface GuardOptions {
   rule: (method: string, url: string) => Verdict;
@@ -53,6 +53,8 @@ export function createGuard({ rule, daemon, log }: GuardOptions): Server {
 
   /** Throws when the request is not allowed. Returns a replacement body when there is one. */
   async function check(request: IncomingMessage): Promise<{ body?: Buffer; redact?: boolean }> {
+    // Docker also reads parameters from form bodies, which the rules do not look at.
+    if (/form/i.test(request.headers["content-type"] ?? "")) throw new RefusedError("form bodies");
     const verdict = rule(request.method ?? "", request.url ?? "");
     switch (verdict.kind) {
       case "allow":
@@ -155,10 +157,12 @@ export function createGuard({ rule, daemon, log }: GuardOptions): Server {
     };
     socket.on("error", () => socket.destroy());
 
-    check(request)
-      .then(({ body }) => {
-        // A checked body means this is not a streaming call, and it has no reason to upgrade.
-        if (body) throw new RefusedError("this call cannot be a stream");
+    // Answers of other calls may need changes on the way back, which a raw stream would skip.
+    const allowed = mayStream(request.method ?? "", request.url ?? "")
+      ? check(request)
+      : Promise.reject(new RefusedError("this call cannot be a stream"));
+    allowed
+      .then(() => {
         const call = httpRequest({
           ...daemon,
           method: request.method,
