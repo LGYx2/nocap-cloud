@@ -73,6 +73,8 @@ export interface Runtime {
   isRunning(containerId: string): Promise<boolean>;
   containers(appId: string): Promise<AppContainer[]>;
   remove(containerId: string): Promise<void>;
+  /** Is the image still on this server? */
+  hasImage(image: string): Promise<boolean>;
   /** The newest lines of a container, each with its time. `since` is a time Docker wrote. */
   logs(containerId: string, tail: number, since?: string): Promise<string>;
   /** Each line Traefik wrote since a time, with its time in front: one for each request. */
@@ -437,6 +439,16 @@ export class DockerCliRuntime implements Runtime {
       log: (line) => lines.push(line.replace(COLOR_CODES, "")),
     });
     return inOrder(lines).join("\n");
+  }
+
+  async hasImage(image: string) {
+    try {
+      await exec(this.docker, ["image", "inspect", "--format", "{{.Id}}", image]);
+      return true;
+    } catch (err) {
+      if (err instanceof CommandError && /no such image/i.test(err.output)) return false;
+      throw err;
+    }
   }
 
   async proxyLogs(since: string, onLine: LogLine) {

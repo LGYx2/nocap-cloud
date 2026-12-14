@@ -41,6 +41,7 @@ const TEXT: Record<string, string> = {
   "application.deploy_token_viewed": "Showed the deploy hook of *",
   "application.deploy_token_reset": "Made a new deploy hook for *",
   "deployment.created": "Deployed *",
+  "deployment.went_back": "Went back to an older version of *",
   "domain.created": "Added the domain *",
   "domain.deleted": "Removed the domain *",
   "env.viewed": "Showed the variable values of *",

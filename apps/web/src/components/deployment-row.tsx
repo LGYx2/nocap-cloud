@@ -40,7 +40,7 @@ export function DeploymentRow({
       to="/apps/$appId"
       params={{ appId: deployment.applicationId }}
       search={{ deployment: deployment.id }}
-      className="group flex flex-wrap items-center gap-x-4 gap-y-1 py-3 sm:flex-nowrap"
+      className="group flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-3 sm:flex-nowrap"
     >
       {showApp ? (
         app?.stack ? (
@@ -62,6 +62,9 @@ export function DeploymentRow({
           {deployment.commitSha ? (
             <span className="font-mono text-xs">{deployment.commitSha.slice(0, 7)}</span>
           ) : null}
+          {deployment.trigger === "go_back"
+            ? `${where || deployment.commitSha ? ", " : ""}went back to it`
+            : ""}
         </span>
         {deployment.error ? (
           <span className="block text-[13px] break-words text-destructive">{deployment.error}</span>

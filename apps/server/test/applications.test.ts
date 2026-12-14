@@ -161,6 +161,53 @@ describe("deployments", () => {
     expect(old.status).toBe("superseded");
   });
 
+  it("goes back to a version that was live, without a build or the release command", async () => {
+    const app = await createGitApp();
+    await call("PATCH", `/api/applications/${app.id}`, { releaseCommand: "npm run migrate" });
+    const first = await deploy(app.id);
+    const second = await deploy(app.id);
+    t.runtime.calls.length = 0;
+    const goBack = (id: string) => call("POST", `/api/deployments/${id}/go-back`);
+
+    expect((await goBack(second.id)).statusCode).toBe(409);
+    const res = await goBack(first.id);
+    expect(res.statusCode).toBe(202);
+    await t.deployer.idle();
+
+    const { id } = res.json().deployment;
+    const deployment = (await call("GET", `/api/deployments/${id}`)).json().deployment;
+    expect(deployment).toMatchObject({
+      status: "running",
+      trigger: "go_back",
+      imageTag: first.imageTag,
+      commitSha: first.commitSha,
+    });
+    expect(t.runtime.runs.at(-1)?.image).toBe(first.imageTag);
+    expect(t.runtime.calls.filter((c) => /^(clone|build|pull) /.test(c))).toEqual([]);
+    expect(t.runtime.releases).toHaveLength(2);
+    expect(t.runtime.containerList).toHaveLength(1);
+    const log = (await call("GET", `/api/deployments/${id}/logs`)).json().text;
+    expect(log).toContain("The release command is not run");
+    // The version it left can come back too. The one that is live again cannot.
+    expect((await goBack(first.id)).statusCode).toBe(409);
+    expect((await goBack(second.id)).statusCode).toBe(202);
+  });
+
+  it("does not go back to a failed version or to an image that is gone", async () => {
+    const app = await createGitApp();
+    const first = await deploy(app.id);
+    t.runtime.crashOnStart = true;
+    const failed = await deploy(app.id);
+    await deploy(app.id);
+    const goBack = (id: string) => call("POST", `/api/deployments/${id}/go-back`);
+    expect((await goBack(failed.id)).statusCode).toBe(409);
+    t.runtime.goneImages.add(first.imageTag ?? "");
+    const res = await goBack(first.id);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe("That version is no longer on the server.");
+    expect((await goBack("nope")).statusCode).toBe(404);
+  });
+
   it("keeps the old container serving when the new one crashes", async () => {
     const app = await createGitApp();
     await deploy(app.id);

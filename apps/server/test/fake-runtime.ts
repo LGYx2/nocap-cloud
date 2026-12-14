@@ -91,6 +91,13 @@ export class FakeRuntime implements Runtime {
     return text ?? `${containerId} listening on port 3000`;
   }
 
+  /** Images someone removed from the server. */
+  readonly goneImages = new Set<string>();
+
+  async hasImage(image: string) {
+    return !this.goneImages.has(image);
+  }
+
   /** Lines in Traefik's log. */
   readonly requests: string[] = [];
 

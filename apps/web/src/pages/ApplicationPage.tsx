@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import type { AppAction, Application, Deployment } from "@nocap/shared";
+import { canGoBack } from "@nocap/shared/constants";
 import { useState } from "react";
 import { api, DEMO } from "../api";
 import { Dialog } from "../components/dialog";
@@ -276,6 +277,8 @@ function DeploymentsTab({ app, onDeploy }: { app: Application; onDeploy: () => v
   const live = busy(app.status);
   const { data: deployments = [], isPending } = useQuery(applicationDeploymentsQuery(app.id, live));
   const active = deployments.find((d) => busy(d.status));
+  const current = deployments.find((d) => d.status === "running");
+  const [backTo, setBackTo] = useState<Deployment>();
 
   if (isPending) return <div className="h-40 animate-pulse rounded-xl bg-muted/50" />;
 
@@ -319,11 +322,34 @@ function DeploymentsTab({ app, onDeploy }: { app: Application; onDeploy: () => v
 
       <ul className="divide-y rounded-2xl border bg-card px-5 py-1">
         {deployments.map((d) => (
-          <li key={d.id}>
+          <li key={d.id} className="items-center gap-x-4 sm:flex">
             <DeploymentRow deployment={d} showApp={false} />
+            {canGoBack(d, current) ? (
+              <button
+                type="button"
+                disabled={Boolean(active)}
+                aria-label={`Go back to ${versionName(d)}`}
+                onClick={() => setBackTo(d)}
+                className="min-h-8 w-16 shrink-0 text-left max-sm:mb-2 max-sm:ml-[34px] text-[13px] font-medium underline underline-offset-[3px] disabled:opacity-50"
+              >
+                Go back
+              </button>
+            ) : (
+              <span className="hidden w-16 shrink-0 sm:block" />
+            )}
           </li>
         ))}
       </ul>
+      <Dialog
+        open={Boolean(backTo)}
+        onClose={() => setBackTo(undefined)}
+        title="Go back to this version?"
+        description={`${app.name} switches to a version that already worked. It takes a few seconds, without a new build.`}
+      >
+        {backTo ? (
+          <GoBack app={app} to={backTo} live={current} onDone={() => setBackTo(undefined)} />
+        ) : null}
+      </Dialog>
       <p className="text-[13px] text-muted-foreground">
         Click a deployment to see its full build log.{" "}
         <Link to="/deployments" search={{ project: app.projectId }} className="underline">
@@ -376,5 +402,76 @@ function LogsTab({ app }: { app: Application }) {
         className="max-h-[36rem] min-h-72"
       />
     </section>
+  );
+}
+
+const versionName = (d: Deployment) =>
+  d.commitMessage ?? (d.imageTag ? `Image ${d.imageTag}` : "this version");
+
+function GoBack({
+  app,
+  to,
+  live,
+  onDone,
+}: {
+  app: Application;
+  to: Deployment;
+  live?: Deployment;
+  onDone: () => void;
+}) {
+  const go = useMutation({
+    mutationFn: () =>
+      api<{ deployment: Deployment }>(`/api/deployments/${to.id}/go-back`, { method: "POST" }),
+    onSuccess: async () => {
+      await refreshApps(app.id);
+      onDone();
+    },
+  });
+  const version = (d: Deployment) => (
+    <>
+      {versionName(d)}
+      {d.commitSha ? (
+        <>
+          , <code className="text-xs">{d.commitSha.slice(0, 7)}</code>
+        </>
+      ) : null}
+    </>
+  );
+  const rows = [
+    ["Now", live ? version(live) : "Nothing is live"],
+    ["Back to", <span className="font-medium">{version(to)}</span>],
+    ["Variables", "Stay as they are now"],
+    ["Database", "Is not changed"],
+  ] as const;
+  return (
+    <div className="space-y-4 text-sm">
+      <dl className="divide-y border-t">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex gap-3 py-2.5">
+            <dt className="w-[84px] shrink-0 text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 flex-1 break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-muted-foreground">
+        {app.autoDeploy && app.gitProvider ? (
+          <>
+            The next push to <code className="text-xs">{app.branch}</code> deploys the newest code
+            again.
+          </>
+        ) : (
+          "Redeploy brings the newest version again."
+        )}
+      </p>
+      {go.error ? <Alert>{go.error.message}</Alert> : null}
+      <div className="flex justify-end gap-2">
+        <Button variant="outline" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button onClick={() => go.mutate()} disabled={go.isPending}>
+          {go.isPending ? "Going back…" : "Go back to it"}
+        </Button>
+      </div>
+    </div>
   );
 }

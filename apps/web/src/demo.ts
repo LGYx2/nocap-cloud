@@ -47,6 +47,7 @@ import {
   type LogRange,
   PROJECT_DESCRIPTION_MAX,
   PROJECT_NAME_MAX,
+  canGoBack,
 } from "@nocap/shared/constants";
 
 const STORAGE_KEY = "nocap-demo-v9";
@@ -573,7 +574,11 @@ function script(
     t += gap;
     lines.push([t, text]);
   };
-  if (app.source === "image") {
+  if (d.trigger === "go_back") {
+    add(0, "");
+    add(0, `==> Going back to ${d.commitSha?.slice(0, 7) ?? d.imageTag}`);
+    add(200, "The image is still here, so nothing is built.");
+  } else if (app.source === "image") {
     add(0, "");
     add(0, `==> Pulling ${app.image}`);
     add(
@@ -619,7 +624,9 @@ function script(
     add(500, `#9 naming to docker.io/nocap/${app.id.slice(0, 8)}:${d.id.slice(0, 8)} done`);
   }
   if (linked.length) add(200, `Linked databases: ${linked.join(", ")}`);
-  if (app.releaseCommand) {
+  if (app.releaseCommand && d.trigger === "go_back") {
+    add(200, "The release command is not run. The database stays as it is.");
+  } else if (app.releaseCommand) {
     add(300, "");
     add(0, `==> Running the release command: ${app.releaseCommand}`);
     if (app.releaseCommand.includes("prisma")) {
@@ -1817,6 +1824,38 @@ export function handle(
         .slice(0, limit)
         .map((d) => toDeployment(state, d)),
     });
+  }
+  m = /^\/api\/deployments\/([^/]+)\/go-back$/.exec(path);
+  if (m && method === "POST") {
+    const version = state.deployments.find((d) => d.id === m?.[1]);
+    if (!version) return fail(404, "Deployment not found");
+    const own = state.deployments.filter((d) => d.applicationId === version.applicationId);
+    if (own.some((d) => d.status === "queued" || d.status === "building")) {
+      return fail(409, "A deployment of this app is already in progress.");
+    }
+    if (
+      !canGoBack(
+        version,
+        own.find((d) => d.status === "running"),
+      )
+    ) {
+      return fail(409, "Only a version that was live before can be used again.");
+    }
+    const deployment: DemoDeployment = {
+      ...version,
+      id: newId(),
+      status: "queued",
+      outcome: "running",
+      trigger: "go_back",
+      error: null,
+      startedAt: new Date(now + 800).toISOString(),
+      finishedAt: null,
+      createdAt: new Date(now).toISOString(),
+    };
+    state.deployments.push(deployment);
+    const target = state.apps.find((a) => a.id === version.applicationId);
+    if (target) target.status = "building";
+    return ok({ deployment: toDeployment(state, deployment) }, 202);
   }
   m = /^\/api\/deployments\/([^/]+)(\/logs)?$/.exec(path);
   if (m && method === "GET") {

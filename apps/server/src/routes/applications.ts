@@ -13,6 +13,7 @@ import {
 import {
   applicationInputSchema,
   applicationUpdateSchema,
+  canGoBack,
   domainInputSchema,
   envVarsSchema,
   type AppAction,
@@ -23,6 +24,7 @@ import {
 import type { AppContext } from "../app";
 import { audit } from "../audit";
 import { secretBox } from "../crypto";
+import { GO_BACK } from "../deployer";
 import { repoFullName } from "../git";
 import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
 import {
@@ -193,23 +195,54 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
 
   // ---------------------------------------------------------------- deployments
 
+  async function notDeploying(applicationId: string): Promise<void> {
+    const [active] = await db
+      .select({ id: deployments.id })
+      .from(deployments)
+      .where(
+        and(
+          eq(deployments.applicationId, applicationId),
+          inArray(deployments.status, ["queued", "building"]),
+        ),
+      );
+    if (active) throw new HttpError(409, "A deployment of this app is already in progress.");
+  }
+
   app.post<IdParams>(
     "/api/applications/:id/deploy",
     { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const current = await findApplication(db, request.params.id);
-      const [active] = await db
-        .select({ id: deployments.id })
-        .from(deployments)
-        .where(
-          and(
-            eq(deployments.applicationId, current.id),
-            inArray(deployments.status, ["queued", "building"]),
-          ),
-        );
-      if (active) throw new HttpError(409, "A deployment of this app is already in progress.");
+      await notDeploying(current.id);
       const id = await deployer.enqueue(current.id, current.lastDeployment ? "redeploy" : "manual");
       await record(request, "deployment.created", id, {
+        name: current.name,
+        application: current.id,
+      });
+      return reply.code(202).send({ deployment: await findDeployment(db, id) });
+    },
+  );
+
+  app.post<IdParams>(
+    "/api/deployments/:id/go-back",
+    { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const version = await findDeployment(db, request.params.id);
+      const current = await findApplication(db, version.applicationId);
+      await notDeploying(current.id);
+      const [live] = await db
+        .select({ imageTag: deployments.imageTag })
+        .from(deployments)
+        .where(and(eq(deployments.applicationId, current.id), eq(deployments.status, "running")));
+      if (!canGoBack(version, live)) {
+        throw new HttpError(409, "Only a version that was live before can be used again.");
+      }
+      // An image from a registry is pulled again. One built here has to be here still.
+      if (current.source === "git" && !(await runtime.hasImage(version.imageTag ?? ""))) {
+        throw new HttpError(409, "That version is no longer on the server.");
+      }
+      const id = await deployer.enqueue(current.id, GO_BACK, version);
+      await record(request, "deployment.went_back", id, {
         name: current.name,
         application: current.id,
       });

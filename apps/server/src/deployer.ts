@@ -38,6 +38,8 @@ export interface DeployerOptions {
 }
 
 const ACTIVE = ["queued", "building"] as const;
+/** `trigger` of a deployment that runs an older version again. */
+export const GO_BACK = "go_back";
 
 export class Deployer {
   private readonly queue: string[] = [];
@@ -74,11 +76,21 @@ export class Deployer {
   }
 
   /** Queues a deployment of the app and returns its id right away. */
-  async enqueue(applicationId: string, trigger: string): Promise<string> {
+  async enqueue(
+    applicationId: string,
+    trigger: string,
+    /** The version to go back to: its image runs again, and nothing is built. */
+    version?: Pick<typeof deployments.$inferSelect, "imageTag" | "commitSha" | "commitMessage">,
+  ): Promise<string> {
     const { db } = this.options;
     const [row] = await db
       .insert(deployments)
-      .values({ applicationId, trigger, status: "queued" })
+      .values({
+        ...{ applicationId, trigger, status: "queued" },
+        imageTag: version?.imageTag,
+        commitSha: version?.commitSha,
+        commitMessage: version?.commitMessage,
+      })
       .returning({ id: deployments.id });
     if (!row) throw new Error("Deployment was not created");
     await db
@@ -151,7 +163,14 @@ export class Deployer {
 
       // 1. Get the image.
       let image: string;
-      if (app.buildType === "image") {
+      const back = deployment.trigger === GO_BACK;
+      if (back) {
+        if (!deployment.imageTag) throw new DeployError("That version has no image.");
+        image = deployment.imageTag;
+        step(`Going back to ${deployment.commitSha?.slice(0, 7) ?? image}`);
+        if (app.buildType === "image") await runtime.pull(image, log);
+        else log("The image is still here, so nothing is built.");
+      } else if (app.buildType === "image") {
         if (!app.image) throw new DeployError("The app has no image set.");
         step(`Pulling ${app.image}`);
         await runtime.pull(app.image, log);
@@ -204,7 +223,9 @@ export class Deployer {
       await runtime.ensureNetwork(network);
 
       // 2. Release command (migrations), in the new image, while the old version still serves.
-      if (app.releaseCommand) {
+      if (app.releaseCommand && back) {
+        log("The release command is not run. The database stays as it is.");
+      } else if (app.releaseCommand) {
         step(`Running the release command: ${app.releaseCommand}`);
         await runtime
           .runOnce(
