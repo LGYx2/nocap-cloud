@@ -75,6 +75,8 @@ export interface Runtime {
   remove(containerId: string): Promise<void>;
   /** The newest lines of a container, each with its time. `since` is a time Docker wrote. */
   logs(containerId: string, tail: number, since?: string): Promise<string>;
+  /** Each line Traefik wrote since a time, with its time in front: one for each request. */
+  proxyLogs(since: string, onLine: LogLine): Promise<void>;
   action(containerId: string, action: AppAction): Promise<void>;
   /** Runs a command to completion in a throwaway container (release commands). */
   runOnce(options: ReleaseOptions, log: LogLine): Promise<void>;
@@ -225,6 +227,8 @@ interface ExecOptions {
   log?: LogLine;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  /** Only `log` gets the output. For a lot of it. */
+  discard?: boolean;
 }
 
 export class CommandError extends Error {
@@ -265,7 +269,7 @@ function exec(command: string, args: string[], options: ExecOptions = {}): Promi
     let tail = "";
     const lines = { stdout: lineReader(options.log), stderr: lineReader(options.log) };
     const onData = (text: string, stream: "stdout" | "stderr") => {
-      if (stream === "stdout") stdout += text;
+      if (stream === "stdout" && !options.discard) stdout += text;
       tail = (tail + text).slice(-4000);
       lines[stream].write(text);
     };
@@ -433,6 +437,14 @@ export class DockerCliRuntime implements Runtime {
       log: (line) => lines.push(line.replace(COLOR_CODES, "")),
     });
     return inOrder(lines).join("\n");
+  }
+
+  async proxyLogs(since: string, onLine: LogLine) {
+    await exec(this.docker, ["logs", "--timestamps", "--since", since, "nocap-traefik"], {
+      log: onLine,
+      discard: true,
+      timeoutMs: 60_000,
+    });
   }
 
   async action(containerId: string, action: AppAction) {

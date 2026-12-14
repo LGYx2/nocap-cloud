@@ -42,6 +42,8 @@ export type IncidentKind =
   | "server_disk"
   | "app_memory"
   | "app_cpu"
+  | "app_errors"
+  | "app_slow"
   | "log_line";
 
 export interface Incident {
@@ -129,6 +131,32 @@ export const addressCheckSchema = z.object({
 });
 export type AddressCheckInput = z.input<typeof addressCheckSchema>;
 
+// ---------------------------------------------------------------- traffic
+
+export interface TrafficReport {
+  range: MonitorRange;
+  /** Apps of the project, or all of them. */
+  apps: Array<{ id: string; name: string; projectId: string }>;
+  /** Every slot of the range. `requests` is for one minute, `errors` a percent. */
+  points: Array<{ t: number; requests: number; slowest: number | null; errors: number }>;
+  /** The same three numbers for the whole range. */
+  requests: number;
+  slowest: number | null;
+  errors: number;
+  /** In the last 24 hours, the slowest first. */
+  addresses: Array<{
+    path: string;
+    app: string;
+    requests: number;
+    slowest: number | null;
+    errors: number;
+  }>;
+  /** In the last 24 hours, the most visited first. */
+  pages: Array<{ name: string; views: number }>;
+  /** Sites that people came from. "" when they came straight here. */
+  sources: Array<{ name: string; views: number }>;
+}
+
 // ---------------------------------------------------------------- alerts
 
 export type AlertRuleKind =
@@ -138,6 +166,8 @@ export type AlertRuleKind =
   | "server_memory"
   | "app_memory"
   | "app_cpu"
+  | "app_errors"
+  | "app_slow"
   | "log_line";
 
 export type AlertChannelType = "slack" | "discord" | "telegram" | "webhook";
@@ -240,6 +270,14 @@ const ruleFields = z.discriminatedUnion("kind", [
     minutes,
   }),
   z.object({ kind: z.literal("app_cpu"), threshold: percent(6400), minutes }),
+  z.object({ kind: z.literal("app_errors"), threshold: percent(99), minutes }),
+  z.object({
+    kind: z.literal("app_slow"),
+    threshold: z.number({ error: "Enter a number of ms" }).min(1).max(10_000, {
+      error: "At most 10000 ms",
+    }),
+    minutes,
+  }),
   z.object({
     kind: z.literal("log_line"),
     text: z.string().trim().min(2, { error: "Enter at least 2 characters" }).max(200),

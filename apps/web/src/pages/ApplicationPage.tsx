@@ -17,6 +17,7 @@ import {
 import { BrandIcon } from "../components/brand";
 import { DomainLink } from "../components/domains";
 import { MetricsPanel } from "../components/metrics";
+import { AppTraffic } from "../components/traffic";
 import { StatusText } from "../components/status";
 import { DeploymentLogView, Terminal } from "../components/terminal";
 import { Alert, Button, buttonLink, cn } from "../components/ui";
@@ -210,7 +211,11 @@ export function ApplicationPage() {
             ) : tab === "logs" ? (
               <LogsTab app={app} />
             ) : tab === "metrics" ? (
-              <MetricsPanel targetId={app.id} uptime />
+              <MetricsPanel
+                targetId={app.id}
+                uptime
+                traffic={(range) => <AppTraffic app={app.id} range={range} />}
+              />
             ) : tab === "domains" ? (
               <DomainsTab app={app} />
             ) : tab === "environment" ? (

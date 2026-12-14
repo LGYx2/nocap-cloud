@@ -11,6 +11,7 @@ import {
   deployments,
   incidents,
   metrics,
+  trafficSlots,
   uptimeChecks,
   uptimeDays,
   type Database,
@@ -22,6 +23,7 @@ import type { Config } from "./config";
 import type { LogStore } from "./log-store";
 import { short, type Runtime } from "./runtime";
 import { serverStats } from "./server-stats";
+import { addSums, noSums, slowest, Traffic, type Sums } from "./traffic";
 
 export interface CheckResult {
   ok: boolean;
@@ -51,6 +53,8 @@ const KEEP_INCIDENTS_DAYS = 30;
 const DOWN_AFTER = 2;
 /** After a line in a log sent an alert, the same rule stays silent for this long. */
 const LOG_LINE_PAUSE_MS = 10 * 60_000;
+/** With fewer requests than this, one bad answer would already be a high percent. */
+const MIN_REQUESTS = 10;
 const DAY = 86_400_000;
 
 /** The UTC day of a moment, like "2026-01-31". */
@@ -103,9 +107,11 @@ export class Monitor {
   private readonly checked = new Map<string, number>();
   private logsSince = new Date();
   readonly alerts: Alerts;
+  private readonly traffic: Traffic;
 
   constructor(private readonly options: MonitorOptions) {
     this.check = options.check ?? httpCheck;
+    this.traffic = new Traffic(options.db, options.runtime);
     this.alerts = new Alerts(options.db, options.config, options.log, options.send);
   }
 
@@ -188,6 +194,10 @@ export class Monitor {
       ...apps.map(({ id }) => ({ id, kind: "app" as const })),
       ...dbs.map(({ id }) => ({ id, kind: "database" as const })),
     ]);
+    // Without Traefik there is nothing to count. The rest of the round goes on.
+    await this.traffic
+      .collect(apps, now)
+      .catch((err: unknown) => this.options.log.error({ err }, "could not count requests"));
     await this.logLines(apps, rules, now);
     await this.failedDeployments(rules, now);
     await this.limits(server, apps, rules, now);
@@ -482,6 +492,45 @@ export class Monitor {
             `For ${minutes} ${minutes === 1 ? "minute" : "minutes"} in a row.`,
           );
         }
+      } else if (rule.kind === "app_errors" || rule.kind === "app_slow") {
+        const minutes = rule.minutes ?? 5;
+        const own = apps.filter((app) => watches(rule, app));
+        if (own.length === 0) continue;
+        const rows = await db
+          .select()
+          .from(trafficSlots)
+          .where(
+            and(
+              eq(trafficSlots.step, 60),
+              gt(trafficSlots.at, new Date(now.getTime() - (minutes + 1) * 60_000)),
+              inArray(
+                trafficSlots.applicationId,
+                own.map((app) => app.id),
+              ),
+            ),
+          );
+        const within = `in the last ${minutes === 1 ? "minute" : `${minutes} minutes`}`;
+        for (const app of own) {
+          const sums = rows
+            .filter((row) => row.applicationId === app.id)
+            .reduce<Sums>(addSums, noSums());
+          const errors = rule.kind === "app_errors";
+          const value = errors
+            ? (sums.errors / Math.max(1, sums.requests)) * 100
+            : (slowest(sums.buckets) ?? 0);
+          await check(
+            rule.kind,
+            app,
+            {
+              high: sums.requests >= MIN_REQUESTS && value > limit,
+              low: value <= limit,
+            },
+            errors ? `More than ${limit}% of requests to ${app.name} fail` : `${app.name} is slow`,
+            errors
+              ? `${sums.errors} of ${sums.requests} requests ${within}.`
+              : `The slowest 5% took ${Math.round(value)} ms or more ${within}.`,
+          );
+        }
       }
     }
   }
@@ -604,6 +653,7 @@ export class Monitor {
         now,
       );
     }
+    await this.traffic.cleanup(now);
     await db.delete(metrics).where(lt(metrics.at, old));
     await db.delete(uptimeChecks).where(lt(uptimeChecks.at, old));
     await db

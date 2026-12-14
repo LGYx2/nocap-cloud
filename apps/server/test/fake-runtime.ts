@@ -91,6 +91,13 @@ export class FakeRuntime implements Runtime {
     return text ?? `${containerId} listening on port 3000`;
   }
 
+  /** Lines in Traefik's log. */
+  readonly requests: string[] = [];
+
+  async proxyLogs(since: string, onLine: LogLine) {
+    this.requests.filter((line) => line >= since).forEach((line) => onLine(line));
+  }
+
   async action(containerId: string, action: AppAction) {
     this.calls.push(`${action} ${containerId}`);
     const container =

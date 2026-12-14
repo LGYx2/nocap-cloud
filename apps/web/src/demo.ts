@@ -40,6 +40,7 @@ import {
 } from "@nocap/shared";
 import { DATABASE_ENGINES, stackFromImage, type StackId } from "@nocap/shared/catalog";
 import { logLevel } from "@nocap/shared/log-level";
+import { trafficReport } from "./demo-traffic";
 import { type DemoWatch, incidentReport, seedWatch, watchRoutes } from "./demo-monitoring";
 import {
   LOG_RANGES,
@@ -1470,6 +1471,7 @@ export function handle(
     const logs = serviceLogs(state, new URLSearchParams({ range: "24h" }), now).lines;
     return ok(incidentReport(state, incident, logs));
   }
+  if (route === "GET /api/monitoring/traffic") return ok(trafficReport(state, query, now));
   const watched = watchRoutes(state, route, query, body, now, newId);
   if (watched) return watched as ReturnType<typeof ok>;
 

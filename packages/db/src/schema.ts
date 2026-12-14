@@ -404,6 +404,41 @@ export const uptimeDays = pgTable(
   (t) => [primaryKey({ columns: [t.target, t.day] })],
 );
 
+/** Requests of each app added up, in slots of a minute, a quarter of an hour and two hours. */
+export const trafficSlots = pgTable(
+  "traffic_slots",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    /** Width of the slot in seconds. */
+    step: integer("step").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+    requests: integer("requests").notNull(),
+    errors: integer("errors").notNull(),
+    /** How many answers took how long. The limits are in traffic.ts of the server. */
+    buckets: integer("buckets").array().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.applicationId, t.step, t.at] })],
+);
+
+/** Requests for each address, views of each page and where they came from, by the hour. */
+export const trafficCounts = pgTable(
+  "traffic_counts",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"path" | "page" | "source">().notNull(),
+    hour: timestamp("hour", { withTimezone: true }).notNull(),
+    name: text("name").notNull(),
+    requests: integer("requests").notNull(),
+    errors: integer("errors").notNull(),
+    buckets: integer("buckets").array().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.applicationId, t.kind, t.hour, t.name] })],
+);
+
 /** Places that get alerts. */
 export const alertChannels = pgTable("alert_channels", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -426,6 +461,8 @@ export const alertRules = pgTable("alert_rules", {
       | "server_memory"
       | "app_memory"
       | "app_cpu"
+      | "app_errors"
+      | "app_slow"
       | "log_line"
     >()
     .notNull(),
@@ -433,7 +470,7 @@ export const alertRules = pgTable("alert_rules", {
   projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
   /** Null: every app. */
   applicationId: uuid("application_id").references(() => applications.id, { onDelete: "cascade" }),
-  /** Percent, or MB for the memory of an app. */
+  /** Percent, MB for the memory of an app, or milliseconds for slow answers. */
   threshold: real("threshold"),
   minutes: integer("minutes"),
   /** For "log_line": the text to look for. */

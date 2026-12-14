@@ -25,6 +25,12 @@ describe("alert rules in words", () => {
     expect(detail({ kind: "app_memory", applicationId: "a1", threshold: 512, minutes: 1 })).toBe(
       "Docs, above 512 MB for 1 minute",
     );
+    expect(detail({ kind: "app_errors", threshold: 5, minutes: 5 })).toBe(
+      "Any app, above 5% for 5 minutes",
+    );
+    expect(detail({ kind: "app_slow", threshold: 1000, minutes: 10 })).toBe(
+      "Any app, slowest 5% above 1000 ms for 10 minutes",
+    );
     expect(detail({ kind: "log_line", text: "payment failed" })).toBe("Any app, “payment failed”");
   });
 

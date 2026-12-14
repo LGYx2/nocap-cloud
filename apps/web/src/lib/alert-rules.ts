@@ -8,7 +8,7 @@ interface RuleWords {
   /** Rules about the whole server do not belong to an app or a project. */
   server?: boolean;
   /** Unit and starting value of the limit. */
-  limit?: { unit: "%" | "MB"; start: number };
+  limit?: { unit: "%" | "MB" | "ms"; start: number };
   minutes?: boolean;
   text?: boolean;
 }
@@ -26,6 +26,18 @@ export const RULES: Record<AlertRuleKind, RuleWords> = {
     option: "CPU of an app",
     title: "An app uses a lot of CPU",
     limit: { unit: "%", start: 80 },
+    minutes: true,
+  },
+  app_errors: {
+    option: "Errors",
+    title: "Too many errors",
+    limit: { unit: "%", start: 5 },
+    minutes: true,
+  },
+  app_slow: {
+    option: "Slow answers",
+    title: "Pages are slow",
+    limit: { unit: "ms", start: 1000 },
     minutes: true,
   },
   log_line: { option: "A word in the log", title: "A word shows up in the log", text: true },
@@ -66,11 +78,11 @@ export function ruleDetail(rule: AlertRule, apps: Names, projects: Names): strin
   if (rule.kind === "down") return `${where}, 2 misses in a row`;
   if (words.text) return `${where}, “${rule.text}”`;
   if (!words.limit) return where;
-  const unit = words.limit.unit === "%" ? "%" : " MB";
+  const unit = words.limit.unit === "%" ? "%" : ` ${words.limit.unit}`;
   const time = words.minutes
     ? ` for ${rule.minutes} ${rule.minutes === 1 ? "minute" : "minutes"}`
     : "";
-  return `${where}, above ${rule.threshold}${unit}${time}`;
+  return `${where}, ${rule.kind === "app_slow" ? "slowest 5% " : ""}above ${rule.threshold}${unit}${time}`;
 }
 
 /** "Slack, Telegram" for the places a rule sends to. */

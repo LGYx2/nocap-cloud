@@ -25,6 +25,7 @@ export function LineChart({
   max,
   height = 120,
   label,
+  empty = "No data yet. Readings are taken once a minute.",
 }: {
   points: ChartPoint[];
   range: MonitorRange;
@@ -33,6 +34,7 @@ export function LineChart({
   max?: number;
   height?: number;
   label: string;
+  empty?: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
 
@@ -42,9 +44,7 @@ export function LineChart({
         className="flex items-center justify-center rounded-xl bg-muted/40 text-xs text-muted-foreground"
         style={{ height }}
       >
-        {points.length === 0
-          ? "No data yet. Readings are taken once a minute."
-          : "Collecting data…"}
+        {points.length === 0 ? empty : "Collecting data…"}
       </div>
     );
   }

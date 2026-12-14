@@ -36,6 +36,10 @@ const page = {
     () => import("./pages/MonitoringLogsPage"),
     "MonitoringLogsPage",
   ),
+  monitoringTraffic: lazyRouteComponent(
+    () => import("./pages/MonitoringTrafficPage"),
+    "MonitoringTrafficPage",
+  ),
   monitoringUptime: lazyRouteComponent(
     () => import("./pages/MonitoringUptimePage"),
     "MonitoringUptimePage",
@@ -219,6 +223,13 @@ const monitoringLogsRoute = createRoute({
   component: page.monitoringLogs,
 });
 
+const monitoringTrafficRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/monitoring/traffic",
+  validateSearch: projectFilter,
+  component: page.monitoringTraffic,
+});
+
 const monitoringUptimeRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/monitoring/uptime",
@@ -298,6 +309,7 @@ export const router = createRouter({
       databaseRoute,
       monitoringRoute,
       monitoringLogsRoute,
+      monitoringTrafficRoute,
       monitoringUptimeRoute,
       monitoringAlertsRoute,
       incidentRoute,

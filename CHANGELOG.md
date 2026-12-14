@@ -64,6 +64,10 @@ All notable changes to this project are documented here. The format follows
   any webhook, with quiet hours at night. A webhook saved before keeps working.
 - A page for each incident: what happened step by step, the log of those minutes, a probable cause
   when the readings show one, a note, and a report to download.
+- Traffic page: requests a minute, response time and errors of every app, the slowest addresses, the
+  most visited pages and where visitors come from. Counted from the server's own log, without
+  cookies or a script in your site, and visitor addresses are not stored. Alert rules can watch
+  errors and slow answers.
 - Containers keep at most 60 MB of log each, so an app that writes a lot cannot fill the disk.
 
 ### Security

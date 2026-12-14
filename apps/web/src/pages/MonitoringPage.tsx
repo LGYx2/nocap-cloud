@@ -10,10 +10,11 @@ import { Panel } from "../components/panel";
 import { MonitoringTabs } from "../components/monitoring-tabs";
 import { ProjectFilter } from "../components/project-filter";
 import { StatusText } from "../components/status";
+import { perMinute } from "../components/traffic";
 import { Alert, buttonLink, cn } from "../components/ui";
-import { CHANNEL_NAME } from "../lib/alert-rules";
+import { CHANNEL_NAME, RULES } from "../lib/alert-rules";
 import { formatBytes, formatDuration, plural, timeAgo } from "../lib/format";
-import { alertSettingsQuery, monitoringQuery, projectsQuery } from "../queries";
+import { alertSettingsQuery, monitoringQuery, projectsQuery, trafficQuery } from "../queries";
 import { Page } from "./AppShell";
 
 type ServiceStatus = Parameters<typeof StatusText>[0]["status"];
@@ -111,16 +112,15 @@ export function MonitoringPage() {
 
           <ServicesTable services={services} inProject={Boolean(project)} />
 
-          {project ? (
-            <Incidents incidents={incidents} />
-          ) : (
-            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
-              <div className="min-w-0 lg:col-span-2">
-                <Incidents incidents={incidents} />
-              </div>
-              <AlertsPanel />
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
+            <div className="min-w-0 lg:col-span-2">
+              <Incidents incidents={incidents} />
             </div>
-          )}
+            <div className="min-w-0 space-y-5">
+              <AlertsPanel project={project} />
+              <TrafficPanel project={project} />
+            </div>
+          </div>
         </div>
       )}
     </Page>
@@ -257,6 +257,8 @@ const KIND_LABEL: Record<Incident["kind"], string> = {
   address_down: "Address down",
   app_memory: "Memory",
   app_cpu: "CPU",
+  app_errors: "Errors",
+  app_slow: "Slow",
   log_line: "Log",
 };
 
@@ -328,9 +330,15 @@ function Incidents({ incidents }: { incidents: Incident[] }) {
 
 // ---------------------------------------------------------------- alerts
 
-function AlertsPanel() {
+function AlertsPanel({ project }: { project?: string }) {
   const { data } = useQuery(alertSettingsQuery);
-  const on = data?.rules.filter((rule) => rule.enabled).length ?? 0;
+  const on =
+    data?.rules.filter(
+      (rule) =>
+        rule.enabled &&
+        // In a project: its own rules, and the ones for every app.
+        (!project || (!RULES[rule.kind].server && (rule.projectId ?? project) === project)),
+    ).length ?? 0;
   const places = [...new Set(data?.channels.map((channel) => CHANNEL_NAME[channel.type]))];
   return (
     <Panel
@@ -343,8 +351,30 @@ function AlertsPanel() {
             : `${plural(on, "rule")} ${on === 1 ? "is" : "are"} on. They go to ${places.join(", ")}.`
       }
     >
-      <Link to="/monitoring/alerts" className={buttonLink}>
+      <Link to="/monitoring/alerts" search={{ project }} className={buttonLink}>
         {places.length === 0 ? "Set up alerts" : "Change alerts"}
+      </Link>
+    </Panel>
+  );
+}
+
+function TrafficPanel({ project }: { project?: string }) {
+  const { data } = useQuery(trafficQuery({ range: "1h", project }));
+  return (
+    <Panel
+      title="Traffic"
+      description={
+        !data
+          ? undefined
+          : data.requests === 0
+            ? "No requests in the last hour."
+            : `${perMinute(data.requests)} requests a minute in the last hour, ${
+                data.errors ? percent(data.errors) : "none"
+              } with an error.`
+      }
+    >
+      <Link to="/monitoring/traffic" search={{ project }} className={buttonLink}>
+        See traffic
       </Link>
     </Panel>
   );

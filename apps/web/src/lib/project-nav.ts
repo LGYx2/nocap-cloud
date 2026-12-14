@@ -4,6 +4,7 @@ export type ProjectSection =
 
 const MONITORING_PAGES = [
   "/monitoring",
+  "/monitoring/traffic",
   "/monitoring/uptime",
   "/monitoring/logs",
   "/monitoring/alerts",

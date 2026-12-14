@@ -125,6 +125,9 @@ there and are kept for 7 days, so monitoring adds no containers.
   incidents of the last 30 days. Each app has a **Metrics** tab with its own charts.
 - **Incidents** open when an app misses two checks in a row, a deployment fails, or memory or
   disk is almost full. They close on their own when things are back to normal.
+- **Traffic** counts the requests that come in through a domain: how many, how fast, what failed,
+  the slowest addresses and the most visited pages. It reads the log of Traefik, so there are no
+  cookies and no script in your site. Visitor addresses are not stored.
 - **Uptime** shows 30 days of checks for each app, checks addresses on other servers, and says
   how long each certificate is still valid.
 - **Logs** of every app and database are kept for 7 days, also after a new deployment.

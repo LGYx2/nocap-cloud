@@ -8,6 +8,7 @@ export function MonitoringTabs({ project }: { project?: string }) {
       {(
         [
           ["/monitoring", "Overview"],
+          ["/monitoring/traffic", "Traffic"],
           ["/monitoring/uptime", "Uptime"],
           ["/monitoring/logs", "Logs"],
           ["/monitoring/alerts", "Alerts"],

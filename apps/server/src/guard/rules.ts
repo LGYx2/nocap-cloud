@@ -5,7 +5,7 @@
 export type Verdict =
   | { kind: "allow" }
   /** Only when the container carries one of Nocap's labels. */
-  | { kind: "own-container"; id: string }
+  | { kind: "own-container"; id: string; orProxy?: boolean }
   /** The details of a container, without its environment variables unless it is Nocap's. */
   | { kind: "inspect"; id: string }
   /** Replace the request body with a checked copy. */
@@ -23,7 +23,8 @@ const CONTAINER_NAME = /^nocap-(db-)?[0-9a-f]{8}(-[0-9a-z]+)*$/;
 const ALIAS = /^nocap-(db-)?[0-9a-f]{8}$/;
 const DATABASE_VOLUME = /^nocap-db-[0-9a-f]{8}-data$/;
 /** The panel and Traefik join project networks to reach the apps. */
-const STACK_CONTAINERS = ["nocap", "nocap-traefik"];
+export const PROXY_CONTAINER = "nocap-traefik";
+const STACK_CONTAINERS = ["nocap", PROXY_CONTAINER];
 /** Containers Nocap starts carry one of these. The guard, Postgres and Traefik do not. */
 export const OWN_LABELS = ["nocap.app", "nocap.database", "nocap.release"];
 
@@ -79,7 +80,8 @@ export function panelRule(method: string, url: string): Verdict {
     if (inspect) return { kind: "inspect", id: inspect[1] ?? "" };
     if (CONTAINER_STATS.test(path) || NETWORK.test(path)) return ALLOW;
     const logs = CONTAINER_READ.exec(path);
-    if (logs) return { kind: "own-container", id: logs[1] ?? "" };
+    // Traefik's log too: that is where requests are counted.
+    if (logs) return { kind: "own-container", id: logs[1] ?? "", orProxy: true };
     if (path === "/images/json" || /^\/images\/.+\/json$/.test(path)) return ALLOW;
     return refuse("not needed by the panel");
   }

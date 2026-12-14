@@ -57,6 +57,13 @@
       "when": 1797259997346,
       "tag": "0007_monitoring_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797261452696,
+      "tag": "0008_traffic",
+      "breakpoints": true
     }
   ]
 }

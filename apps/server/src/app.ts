@@ -33,6 +33,7 @@ import { monitoringRoutes } from "./routes/monitoring";
 import { overviewRoutes } from "./routes/overview";
 import { projectRoutes } from "./routes/projects";
 import { securityRoutes } from "./routes/security";
+import { trafficRoutes } from "./routes/traffic";
 import { uptimeRoutes } from "./routes/uptime";
 import { DockerCliRuntime, type Runtime } from "./runtime";
 
@@ -219,6 +220,7 @@ export async function buildApp(
   await monitoringRoutes(app, ctx);
   await incidentRoutes(app, ctx);
   await uptimeRoutes(app, ctx);
+  await trafficRoutes(app, ctx);
   await alertRoutes(app, ctx);
   await securityRoutes(app, ctx);
 

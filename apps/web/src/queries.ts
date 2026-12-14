@@ -13,6 +13,7 @@ import type {
   AlertSettings,
   CertificateStatus,
   IncidentReport,
+  TrafficReport,
   UptimeOverview,
   MonitoringOverview,
   LogRange,
@@ -264,6 +265,21 @@ export const incidentQuery = (id: string) =>
   });
 
 const projectParam = (project?: string) => (project ? `?project=${project}` : "");
+
+export const trafficQuery = (filter: { range: MonitorRange; project?: string; app?: string }) =>
+  queryOptions({
+    queryKey: ["monitoring", "traffic", filter] as const,
+    queryFn: () => {
+      const search = new URLSearchParams({ range: filter.range });
+      if (filter.project) search.set("project", filter.project);
+      if (filter.app) search.set("app", filter.app);
+      return api<TrafficReport>(`/api/monitoring/traffic?${search}`);
+    },
+    refetchInterval: 60_000,
+    // Another range or app of the same project: the old numbers stay until the new ones are here.
+    placeholderData: (previous, query) =>
+      query?.queryKey[2].project === filter.project ? previous : undefined,
+  });
 
 export const uptimeQuery = (project?: string) =>
   queryOptions({

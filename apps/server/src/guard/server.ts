@@ -7,7 +7,14 @@ import {
   type Server,
 } from "node:http";
 import type { Duplex } from "node:stream";
-import { isStackContainer, mayStream, OWN_LABELS, RefusedError, type Verdict } from "./rules";
+import {
+  isStackContainer,
+  mayStream,
+  OWN_LABELS,
+  PROXY_CONTAINER,
+  RefusedError,
+  type Verdict,
+} from "./rules";
 
 export interface GuardOptions {
   rule: (method: string, url: string) => Verdict;
@@ -17,6 +24,8 @@ export interface GuardOptions {
 }
 
 interface Container {
+  /** With a slash in front. */
+  Name?: string;
   Config?: { Labels?: Record<string, string> | null; Env?: string[] | null };
 }
 
@@ -58,9 +67,11 @@ export function createGuard({ rule, daemon, log }: GuardOptions): Server {
     });
 
   /** Throws unless Nocap started the container. One that is gone passes: Docker answers 404. */
-  async function requireOwn(id: string): Promise<void> {
+  async function requireOwn(id: string, orProxy = false): Promise<void> {
     const { status, container } = await inspect(id);
     if (status === 404) return;
+    // No other container can take this name while Traefik has it.
+    if (orProxy && container?.Name === `/${PROXY_CONTAINER}`) return;
     const labels = container?.Config?.Labels ?? {};
     if (!OWN_LABELS.some((label) => labels[label])) {
       throw new RefusedError(`container ${id} was not started by Nocap`);
@@ -80,7 +91,7 @@ export function createGuard({ rule, daemon, log }: GuardOptions): Server {
       case "inspect":
         return { redact: true };
       case "own-container":
-        await requireOwn(verdict.id);
+        await requireOwn(verdict.id, verdict.orProxy);
         return {};
       case "body": {
         let parsed: unknown;

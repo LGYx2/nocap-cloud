@@ -59,7 +59,16 @@ export function ChartCard({
 }
 
 /** CPU and memory over time for one app or database, and uptime checks for apps. */
-export function MetricsPanel({ targetId, uptime }: { targetId: string; uptime: boolean }) {
+export function MetricsPanel({
+  targetId,
+  uptime,
+  traffic,
+}: {
+  targetId: string;
+  uptime: boolean;
+  /** More charts for the same time, next to CPU and memory. */
+  traffic?: (range: MonitorRange) => React.ReactNode;
+}) {
   const [range, setRange] = useState<MonitorRange>("1h");
   const { data } = useQuery(serviceSeriesQuery(targetId, range));
   const points = data?.points ?? [];
@@ -90,6 +99,7 @@ export function MetricsPanel({ targetId, uptime }: { targetId: string; uptime: b
             format={formatBytes}
           />
         </ChartCard>
+        {traffic?.(range)}
       </div>
       {uptime ? (
         <ChartCard
