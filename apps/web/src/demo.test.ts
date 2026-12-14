@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { handle, seedState } from "./demo";
+import { handle, needsConfirmation, seedState } from "./demo";
 
 const now = Date.parse("2026-11-07T12:00:00Z");
 
@@ -160,5 +160,28 @@ describe("demo API", () => {
       { variable: "MONGODB_URI" },
     ]);
     expect(handle(state, "DELETE", `/api/databases/${db.id}`, undefined, now).status).toBe(409);
+  });
+
+  it("asks to confirm like the real server: five minutes for secrets, every time for deletes", () => {
+    const state = seedState(now);
+    const id = state.projects[0]?.id ?? "";
+    const reveal = () => needsConfirmation(state, "POST", "/api/applications/x/env/reveal", now);
+    const remove = () => needsConfirmation(state, "DELETE", `/api/projects/${id}`, now);
+    expect(reveal()?.status).toBe(403);
+    expect(needsConfirmation(state, "GET", "/api/projects", now)).toBeNull();
+
+    handle(state, "POST", "/api/auth/confirm", { password: "anything" }, now);
+    expect(remove()).toBeNull();
+    expect(remove()?.status).toBe(403);
+    expect(reveal()).toBeNull();
+  });
+
+  it("does not send secrets along with apps and variables", () => {
+    const state = seedState(now);
+    const app = state.apps.find((a) => state.env[a.id]?.length);
+    const one = handle(state, "GET", `/api/applications/${app?.id}`, undefined, now);
+    expect(JSON.stringify(one.data)).not.toContain("deployToken");
+    const env = handle(state, "GET", `/api/applications/${app?.id}/env`, undefined, now);
+    expect(JSON.stringify(env.data)).not.toContain("demo-only-not-a-real-secret");
   });
 });

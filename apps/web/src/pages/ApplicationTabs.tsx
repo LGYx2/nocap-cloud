@@ -179,13 +179,14 @@ export function DomainsTab({ app }: { app: Application }) {
 
 // ---------------------------------------------------------------- environment
 
+/** `value` is null while it is saved on the server and not shown. */
 type Row = EnvVar & { id: number };
 let nextRow = 1;
 const toRows = (vars: EnvVar[]): Row[] => vars.map((v) => ({ ...v, id: nextRow++ }));
 
 /** Reads KEY=value lines, as in a .env file. Quotes around values are removed. */
-export function parseDotenv(text: string): EnvVar[] {
-  const vars: EnvVar[] = [];
+export function parseDotenv(text: string): Array<{ key: string; value: string }> {
+  const vars: Array<{ key: string; value: string }> = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
@@ -202,18 +203,52 @@ export function EnvironmentTab({ app }: { app: Application }) {
   const { data, isPending, error } = useQuery(envQuery(app.id));
   const [rows, setRows] = useState<Row[]>([]);
   const [reveal, setReveal] = useState(false);
+  /** Saved values, once they were shown. */
+  const [known, setKnown] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
   const [paste, setPaste] = useState("");
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    if (data) setRows(toRows(data.vars));
+    if (!data) return;
+    setRows(toRows(data.vars));
+    setKnown({});
+    setReveal(false);
   }, [data]);
 
   const linked = data?.linked ?? [];
+  const savedVars = data?.vars ?? [];
+  const isSaved = (key: string) => savedVars.some((v) => v.key === key);
   const dirty =
-    JSON.stringify(rows.map(({ key, value }) => ({ key, value }))) !==
-    JSON.stringify(data?.vars ?? []);
+    rows.map((r) => r.key).join("\n") !== savedVars.map((v) => v.key).join("\n") ||
+    rows.some((r) => r.value !== null && r.value !== known[r.key]);
+
+  const show = useMutation({
+    mutationFn: () =>
+      api<{ vars: Array<{ key: string; value: string }> }>(
+        `/api/applications/${app.id}/env/reveal`,
+        { method: "POST" },
+      ),
+    onSuccess: ({ vars }) => {
+      const values = Object.fromEntries(vars.map((v) => [v.key, v.value]));
+      setKnown(values);
+      setRows((current) => current.map((r) => ({ ...r, value: r.value ?? values[r.key] ?? null })));
+      setReveal(true);
+    },
+  });
+  /** Takes the saved values out of the page again, and keeps what was typed. */
+  const hide = () => {
+    setRows((current) =>
+      current.map((r) => (r.value === known[r.key] ? { ...r, value: null } : r)),
+    );
+    setKnown({});
+    setReveal(false);
+  };
+  const toggleValues = () => {
+    if (reveal) hide();
+    else if (rows.some((r) => r.value === null)) show.mutate();
+    else setReveal(true);
+  };
 
   const save = useMutation({
     mutationFn: () =>
@@ -253,12 +288,18 @@ export function EnvironmentTab({ app }: { app: Application }) {
                   <CheckIcon className="size-3.5" />
                   Saved. Redeploy to apply.
                 </span>
-              ) : save.error ? (
-                <span className="mr-auto text-sm text-destructive">{save.error.message}</span>
+              ) : (save.error ?? show.error) ? (
+                <span className="mr-auto text-sm text-destructive">
+                  {(save.error ?? show.error)?.message}
+                </span>
               ) : null}
               <Button
                 variant="outline"
-                onClick={() => data && setRows(toRows(data.vars))}
+                onClick={() => {
+                  setRows(toRows(savedVars));
+                  setKnown({});
+                  setReveal(false);
+                }}
                 disabled={!dirty}
               >
                 Discard
@@ -280,7 +321,12 @@ export function EnvironmentTab({ app }: { app: Application }) {
             <Button variant="outline" onClick={() => setImporting(true)}>
               Paste .env
             </Button>
-            <Button variant="ghost" onClick={() => setReveal((v) => !v)} className="ml-auto">
+            <Button
+              variant="ghost"
+              onClick={toggleValues}
+              disabled={show.isPending || rows.length === 0}
+              className="ml-auto"
+            >
               {reveal ? <EyeOffIcon /> : <EyeIcon />}
               {reveal ? "Hide values" : "Show values"}
             </Button>
@@ -327,6 +373,8 @@ export function EnvironmentTab({ app }: { app: Application }) {
                     aria-label="Name"
                     value={row.key}
                     placeholder="NAME"
+                    readOnly={row.value === null}
+                    title={row.value === null ? "Show the values to rename this" : undefined}
                     onChange={(e) =>
                       update(row.id, {
                         key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"),
@@ -337,10 +385,14 @@ export function EnvironmentTab({ app }: { app: Application }) {
                   />
                   <input
                     aria-label={`Value of ${row.key || "variable"}`}
-                    value={row.value}
+                    value={row.value ?? ""}
                     type={reveal ? "text" : "password"}
-                    placeholder="value"
-                    onChange={(e) => update(row.id, { value: e.target.value })}
+                    placeholder={row.value === null ? "••••••••••••" : "value"}
+                    onChange={(e) => {
+                      // Emptying a value that was never shown goes back to keeping the saved one.
+                      const keep = !e.target.value && !reveal && isSaved(row.key);
+                      update(row.id, { value: keep ? null : e.target.value });
+                    }}
                     className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-field px-3 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     spellCheck={false}
                     autoComplete="off"
@@ -367,6 +419,7 @@ export function EnvironmentTab({ app }: { app: Application }) {
             Values are stored with AES-256-GCM using your server's master key, and never written to
             build logs.
           </li>
+          <li>Showing them asks for your passkey or password, and is noted in Activity.</li>
           <li>
             Your app reads them as normal environment variables, like{" "}
             <code className="rounded bg-muted px-1 font-mono text-xs">
@@ -737,8 +790,12 @@ function DeployTriggers({ app }: { app: Application }) {
   const reset = useMutation({
     mutationFn: () =>
       api<{ deployToken: string }>(`/api/applications/${app.id}/deploy-token`, { method: "POST" }),
-    onSuccess: () => refreshApps(app.id),
   });
+  const show = useMutation({
+    mutationFn: () => api<{ deployToken: string }>(`/api/applications/${app.id}/deploy-token`),
+  });
+  const token = reset.data?.deployToken ?? show.data?.deployToken;
+  const problem = reset.error ?? show.error;
 
   return (
     <Panel
@@ -769,7 +826,18 @@ function DeployTriggers({ app }: { app: Application }) {
           </label>
         ) : null}
         <div>
-          <CopyField label="Deploy hook" value={`${base}/api/hooks/deploy/${app.deployToken}`} />
+          {token ? (
+            <CopyField label="Deploy hook" value={`${base}/api/hooks/deploy/${token}`} />
+          ) : (
+            <div className="flex items-center justify-between gap-4 text-sm">
+              <span className="font-medium">Deploy hook</span>
+              <Button variant="outline" onClick={() => show.mutate()} disabled={show.isPending}>
+                <EyeIcon />
+                Show URL
+              </Button>
+            </div>
+          )}
+          {problem ? <p className="mt-2 text-sm text-destructive">{problem.message}</p> : null}
           <p className="mt-2 text-xs text-muted-foreground">
             A POST to this URL deploys the app, from any CI or script:{" "}
             <code className="font-mono">curl -X POST &lt;url&gt;</code>. Keep it secret.{" "}

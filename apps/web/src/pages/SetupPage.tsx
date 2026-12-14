@@ -1,6 +1,6 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import type { PublicUser, SetupInput } from "@nocap/shared";
 import { PASSWORD_MIN_LENGTH } from "@nocap/shared/constants";
 import { api, ApiRequestError } from "../api";
@@ -8,17 +8,34 @@ import { Alert, Button, Field } from "../components/ui";
 import { meQuery, queryClient, setupStatusQuery } from "../queries";
 import { AuthLayout } from "./AuthLayout";
 
+/** The installer's link carries the setup code after the #, which browsers never send anywhere. */
+const codeFromLink = () => new URLSearchParams(window.location.hash.slice(1)).get("code") ?? "";
+
 export function SetupPage() {
   const navigate = useNavigate();
-  const [form, setForm] = useState<SetupInput>({ name: "", email: "", password: "" });
+  const { data: status } = useQuery(setupStatusQuery);
+  const [form, setForm] = useState<SetupInput>(() => ({
+    name: "",
+    email: "",
+    password: "",
+    code: codeFromLink(),
+  }));
+  const [fromLink] = useState(() => Boolean(form.code));
+
+  useEffect(() => {
+    if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+  }, []);
 
   const setup = useMutation({
     mutationFn: (input: SetupInput) =>
       api<{ user: PublicUser }>("/api/setup", { method: "POST", body: input }),
     onSuccess: async ({ user }) => {
-      queryClient.setQueryData(setupStatusQuery.queryKey, { needsSetup: false });
+      queryClient.setQueryData(setupStatusQuery.queryKey, {
+        needsSetup: false,
+        codeRequired: false,
+      });
       queryClient.setQueryData(meQuery.queryKey, user);
-      await navigate({ to: "/" });
+      await navigate({ to: "/security" });
     },
   });
 
@@ -38,6 +55,18 @@ export function SetupPage() {
     >
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
         {setup.error && !Object.keys(fields).length ? <Alert>{setup.error.message}</Alert> : null}
+        {status?.codeRequired && (!fromLink || fields.code) ? (
+          <Field
+            label="Setup code"
+            autoComplete="off"
+            spellCheck={false}
+            value={form.code ?? ""}
+            onChange={update("code")}
+            hint="Shown at the end of the install. It proves this is your server."
+            error={fields.code}
+            required
+          />
+        ) : null}
         <Field
           label="Your name"
           autoComplete="name"

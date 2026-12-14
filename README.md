@@ -121,6 +121,31 @@ there and are kept for 7 days, so monitoring adds no containers.
 - **Alerts:** paste a Slack or Discord webhook (or any https address) under **Monitoring →
   Alerts** to get a message when an incident opens or closes.
 
+## Security
+
+The panel controls your server, so it protects itself:
+
+- **Passkeys and two-factor codes**, under **Security**, with recovery codes as a fallback.
+  Passkeys need the panel on a domain with HTTPS.
+- **Confirm again:** showing variables, database passwords and deploy hooks, or changing variables,
+  asks for your passkey (or password) if you have not confirmed in the last 5 minutes. Deleting
+  things and changing security settings asks every time.
+- **Private mode:** only the addresses you list can use the panel. Apps and webhooks keep working.
+- **Sessions** are listed and can be ended. A sign-in from a new browser sends an alert to the
+  webhook you set in Monitoring.
+- **Activity** records sign-ins, changes and every time a secret was shown. Each entry is linked
+  to the one before it, so edits made directly in the database show up in **Check the log**.
+
+**Locked out?** On the server, this makes a new password, and clears passkeys, two-factor codes,
+the address list and all sessions:
+
+```sh
+docker exec nocap node dist/index.js reset-access
+```
+
+The first setup asks for a code that only someone with access to the server can read. It is in
+the panel's log (`docker logs nocap`).
+
 ## Develop
 
 You need Node.js 22, pnpm 10 and a PostgreSQL 16 database.

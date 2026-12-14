@@ -3,7 +3,14 @@ import { Link } from "@tanstack/react-router";
 import type { PanelSettings } from "@nocap/shared";
 import { type FormEvent, useEffect, useState } from "react";
 import { api, ApiRequestError } from "../api";
-import { AlertIcon, CheckIcon, DatabaseIcon, GitBranchIcon } from "../components/icons";
+import {
+  AlertIcon,
+  CheckIcon,
+  DatabaseIcon,
+  GitBranchIcon,
+  HistoryIcon,
+  ShieldIcon,
+} from "../components/icons";
 import { Alert, Button, cn, Field } from "../components/ui";
 import { meQuery, queryClient, settingsQuery } from "../queries";
 import { PageHeader, ThemeSwitch } from "./AppShell";
@@ -73,6 +80,20 @@ export function SettingsPage() {
             <GitBranchIcon />
             Git providers
           </Link>
+          <Link
+            to="/security"
+            className="flex items-center gap-2 rounded-xl border bg-card px-3 py-2.5 text-sm font-medium shadow-xs"
+          >
+            <ShieldIcon />
+            Security
+          </Link>
+          <Link
+            to="/activity"
+            className="flex items-center gap-2 rounded-xl border bg-card px-3 py-2.5 text-sm font-medium shadow-xs"
+          >
+            <HistoryIcon />
+            Activity
+          </Link>
         </nav>
         <p className="mt-1 text-sm text-muted-foreground">
           How this Nocap Cloud install is set up.
@@ -105,6 +126,9 @@ export function SettingsPage() {
             </div>
           </div>
           <div className="flex items-center justify-end gap-3 border-t bg-muted/40 px-5 py-3">
+            {save.error && !fieldError ? (
+              <span className="mr-auto text-sm text-destructive">{save.error.message}</span>
+            ) : null}
             {saved ? (
               <span className="mr-auto inline-flex items-center gap-1.5 text-sm text-muted-foreground">
                 <CheckIcon className="size-3.5" />

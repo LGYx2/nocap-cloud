@@ -89,6 +89,7 @@ export async function gitRoutes(app: FastifyInstance, ctx: AppContext): Promise<
           userId: request.user.id,
           targetType: "git_provider",
           targetId: created.id,
+          metadata: { name: "GitHub" },
           ip: request.ip,
         });
         // Straight on to choosing which repositories the app can read.
@@ -114,6 +115,7 @@ export async function gitRoutes(app: FastifyInstance, ctx: AppContext): Promise<
       userId: request.user?.id,
       targetType: "git_provider",
       targetId: provider.id,
+      metadata: { name: provider.name },
       ip: request.ip,
     });
     return reply.code(201).send({ provider });
@@ -156,7 +158,11 @@ export async function gitRoutes(app: FastifyInstance, ctx: AppContext): Promise<
     async (request) => {
       if (!UUID.test(request.params.id)) throw new HttpError(404, "Application not found");
       const [row] = await db
-        .select({ id: applications.id, deployToken: applications.deployToken })
+        .select({
+          id: applications.id,
+          name: applications.name,
+          deployToken: applications.deployToken,
+        })
         .from(applications)
         .where(eq(applications.id, request.params.id));
       if (!row) throw new HttpError(404, "Application not found");
@@ -165,6 +171,7 @@ export async function gitRoutes(app: FastifyInstance, ctx: AppContext): Promise<
         userId: request.user?.id,
         targetType: "application",
         targetId: row.id,
+        metadata: { name: row.name },
         ip: request.ip,
       });
       return { deployToken: row.deployToken };

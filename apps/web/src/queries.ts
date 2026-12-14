@@ -1,5 +1,6 @@
 import { QueryClient, queryOptions } from "@tanstack/react-query";
 import type {
+  AccessSettings,
   Application,
   ContainerUsage,
   DatabaseConnection,
@@ -19,6 +20,7 @@ import type {
   PanelSettings,
   Project,
   PublicUser,
+  SecurityOverview,
   SetupStatus,
 } from "@nocap/shared";
 import { api, ApiRequestError } from "./api";
@@ -176,7 +178,9 @@ export const databaseConnectionQuery = (id: string) =>
   queryOptions({
     queryKey: ["databases", "one", id, "connection"],
     queryFn: () => api<DatabaseConnection>(`/api/databases/${id}/connection`),
-    staleTime: Infinity,
+    // As long as one confirmation lasts. After that, showing it asks again.
+    staleTime: 5 * 60_000,
+    gcTime: 0,
   });
 
 export const databaseLogsQuery = (id: string, follow: boolean) =>
@@ -227,6 +231,18 @@ export const serviceSeriesQuery = (id: string, range: MonitorRange) =>
 export const alertSettingsQuery = queryOptions({
   queryKey: ["monitoring", "alerts"],
   queryFn: async () => (await api<{ alerts: AlertSettings }>("/api/monitoring/alerts")).alerts,
+});
+
+// ---------------------------------------------------------------- security
+
+export const securityQuery = queryOptions({
+  queryKey: ["security"],
+  queryFn: () => api<SecurityOverview>("/api/security"),
+});
+
+export const accessQuery = queryOptions({
+  queryKey: ["access"],
+  queryFn: async () => (await api<{ access: AccessSettings }>("/api/security/access")).access,
 });
 
 // ---------------------------------------------------------------- git and settings

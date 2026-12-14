@@ -48,3 +48,18 @@ All notable changes to this project are documented here. The format follows
 - Dashboard reorganised: one summary strip, services grouped by project with live usage, the
   server next to them, then recent deployments.
 - Log viewer with colors, steps you can fold, search, jump to the first error and download.
+
+### Security
+
+- Sign in with a passkey, or with a password and a code from an authenticator app. Recovery codes
+  cover a lost phone, and `reset-access` on the server covers everything else.
+- The first setup asks for a code from the server, so a stranger cannot claim a new panel.
+- Showing secrets and dangerous actions ask to confirm with a passkey or password.
+- Variable values and deploy hook URLs are no longer sent to the browser until you ask for them.
+- Security page: passkeys, two-factor codes, password, sessions and a list of allowed addresses.
+- Activity page with a log that shows when entries were changed or removed.
+- Alerts when someone signs in from a new browser.
+- Repeated wrong passwords or codes make the next try wait longer, from any address.
+- Requests sent by other websites, including apps on a neighbouring subdomain, are refused.
+- A connected Git account's token is only sent to the server it belongs to.
+- Apps can no longer use the panel's own domain.

@@ -93,18 +93,19 @@ export async function authRoutes(app: FastifyInstance, ctx: AppContext): Promise
     setSessionCookie(request, reply, session);
     const known = await isKnownDevice(db, request, user.id);
     if (!known) await rememberDevice(db, request, reply, user.id);
+    const newDevice = !known && method !== "setup";
     const device = deviceName(userAgent);
     await audit(
       db,
       {
         action: "auth.login",
         userId: user.id,
-        metadata: { method, device, newDevice: !known },
+        metadata: { method, device, newDevice },
         ip: request.ip,
       },
       request.log,
     );
-    if (!known && method !== "setup") {
+    if (newDevice) {
       // Not awaited: a slow webhook must not hold up the sign-in.
       monitor
         .alert(

@@ -133,7 +133,10 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
         )
         .returning({ id: applications.id });
       if (!created) throw new Error("Application was not created");
-      await record(request, "application.created", created.id, { source: input.source });
+      await record(request, "application.created", created.id, {
+        name: input.name,
+        source: input.source,
+      });
       // GitLab needs a webhook per project; GitHub sends pushes through the app's own webhook.
       if (input.source === "git" && input.gitProviderId && input.autoDeploy) {
         const provider = await git.get(input.gitProviderId);
@@ -162,7 +165,10 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       if (input.repoUrl) changes.repoFullName = repoFullName(input.repoUrl);
       if (Object.keys(changes).length > 0) {
         await db.update(applications).set(changes).where(eq(applications.id, current.id));
-        await record(request, "application.updated", current.id, { fields: Object.keys(changes) });
+        await record(request, "application.updated", current.id, {
+          name: current.name,
+          fields: Object.keys(changes),
+        });
       }
       return { application: await findApplication(db, current.id) };
     },
@@ -202,7 +208,10 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
         );
       if (active) throw new HttpError(409, "A deployment of this app is already in progress.");
       const id = await deployer.enqueue(current.id, current.lastDeployment ? "redeploy" : "manual");
-      await record(request, "deployment.created", id, { application: current.id });
+      await record(request, "deployment.created", id, {
+        name: current.name,
+        application: current.id,
+      });
       return reply.code(202).send({ deployment: await findDeployment(db, id) });
     },
   );
@@ -282,7 +291,7 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
         .update(applications)
         .set({ status: action === "stop" ? "stopped" : "running" })
         .where(eq(applications.id, current.id));
-      await record(request, `application.${action}`, current.id);
+      await record(request, `application.${action}`, current.id, { name: current.name });
       return { application: await findApplication(db, current.id) };
     },
   );
@@ -383,7 +392,7 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
         .from(envVars)
         .where(eq(envVars.applicationId, current.id))
         .orderBy(envVars.key);
-      await record(request, "env.viewed", current.id);
+      await record(request, "env.viewed", current.id, { name: current.name });
       if (rows.length === 0) return { vars: [] };
       const box = secretBox(config.NOCAP_SECRET);
       return { vars: rows.map((row) => ({ key: row.key, value: box.open(row.valueEnc) })) };
@@ -426,7 +435,10 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
           );
         }
       });
-      await record(request, "env.updated", current.id, { keys: input.vars.map((v) => v.key) });
+      await record(request, "env.updated", current.id, {
+        name: current.name,
+        keys: input.vars.map((v) => v.key),
+      });
       return { vars: input.vars.map((v) => ({ key: v.key, value: null })) };
     },
   );
