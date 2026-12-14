@@ -17,8 +17,15 @@ ENV_FILE=/opt/nocapcloud/.env
 step() { printf '\n--- %s\n' "$1"; }
 ok() { printf 'ok   %s\n' "$1"; }
 fail() { printf 'FAIL %s\n' "$1" >&2; exit 1; }
-must() { what="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else fail "$what"; fi; }
-must_not() { what="$1"; shift; if "$@" >/dev/null 2>&1; then fail "$what"; else ok "$what"; fi; }
+# Checks go on after a failure, so one run shows everything that is wrong. Steps that the rest
+# needs use fail, which stops.
+FAILED=0
+wrong() { printf 'FAIL %s\n' "$1"; FAILED=$((FAILED + 1)); }
+must() {
+  what="$1"; shift
+  if out=$("$@" 2>&1); then ok "$what"; else wrong "$what"; printf '%s\n' "$out" | tail -n 3 | cut -c1-300; fi
+}
+must_not() { what="$1"; shift; if "$@" >/dev/null 2>&1; then wrong "$what"; else ok "$what"; fi; }
 
 call() {
   method="$1"; path="$2"; body="${3:-}"
@@ -36,7 +43,7 @@ wait_for() { # <what> <seconds> <command...>
   what="$1"; left="$2"; shift 2
   until "$@" >/dev/null 2>&1; do
     left=$((left - 2))
-    [ "$left" -gt 0 ] || fail "$what"
+    [ "$left" -gt 0 ] || { wrong "$what"; return 0; }
     sleep 2
   done
   ok "$what"
@@ -148,18 +155,19 @@ must "apps reach the internet" docker exec "$web_c" wget -q -T 15 -O /dev/null h
 step "Limits"
 limits=$(docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}} {{.HostConfig.SecurityOpt}} {{.HostConfig.CapDrop}}' "$web_c")
 echo "$limits"
-printf '%s' "$limits" | grep -q '^134217728 500000000 4096 \[no-new-privileges:true\]' || fail "limits"
-printf '%s' "$limits" | grep -q 'NET_RAW' || fail "dropped capabilities"
-ok "memory, CPU, processes and rights"
+case "$limits" in
+  "134217728 500000000 4096 [no-new-privileges:true] "*NET_RAW*) ok "memory, CPU, processes and rights" ;;
+  *) wrong "memory, CPU, processes and rights" ;;
+esac
 
 step "What someone inside the panel could do to Docker"
 inside() { docker exec nocap docker "$@"; }
 net="nocapcloud-$(short "$one")"
 refused() { # <what> <docker arguments...>: the guard must be the one that says no
   what="$1"; shift
-  if out=$(docker exec nocap docker "$@" 2>&1); then fail "$what"; fi
-  printf '%s' "$out" | grep -q "guard refused" || { echo "$out"; fail "$what: refused by something else"; }
-  ok "$what"
+  if out=$(docker exec nocap docker "$@" 2>&1); then wrong "$what"
+  elif printf '%s' "$out" | grep -q "guard refused"; then ok "$what"
+  else wrong "$what: refused by something else"; printf '%s\n' "$out" | tail -n 3; fi
 }
 refused "no privileged container" run --rm --name nocap-aaaaaaaa --label nocap.app=x --network "$net" --privileged nginx:alpine true
 refused "no folder of the server" run --rm --name nocap-aaaaaaaa --label nocap.app=x --network "$net" -v /:/host nginx:alpine true
@@ -209,4 +217,5 @@ must_not "and not in public" panel_open
 must "the way back in" sh -c "nocap reset-access | grep -q Password"
 rm -f "$JAR"
 
+[ "$FAILED" -eq 0 ] || fail "$FAILED checks"
 printf '\nEverything works.\n'

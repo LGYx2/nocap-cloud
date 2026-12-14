@@ -114,7 +114,8 @@ vpn_setup() {
   if ! command -v wg >/dev/null 2>&1 || ! command -v qrencode >/dev/null 2>&1; then
     info "Installing WireGuard"
     apt-get update -qq >/dev/null
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wireguard-tools qrencode >/dev/null \
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
+      apt-get install -y -qq wireguard-tools qrencode >/dev/null \
       || { warn "Could not install wireguard-tools"; return 1; }
   fi
   if ip -4 -o addr show | grep -q " $WG_NET\."; then

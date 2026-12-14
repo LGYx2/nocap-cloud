@@ -109,13 +109,16 @@ fi
 info "Checking the server"
 
 [ -r /etc/os-release ] || fatal "Cannot read /etc/os-release"
+# In a subshell, because that file also sets VERSION.
 # shellcheck disable=SC1091
-. /etc/os-release
-if [ "${ID:-}" != "ubuntu" ] || { [ "${VERSION_ID:-}" != "22.04" ] && [ "${VERSION_ID:-}" != "24.04" ]; }; then
+os=$(. /etc/os-release && printf '%s %s' "${ID:-}" "${VERSION_ID:-}")
+# shellcheck disable=SC1091
+os_name=$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-unknown}")
+if [ "$os" != "ubuntu 22.04" ] && [ "$os" != "ubuntu 24.04" ]; then
   if [ "${NOCAP_SKIP_OS_CHECK:-0}" = "1" ]; then
-    warn "Unsupported system (${PRETTY_NAME:-unknown}), continuing because NOCAP_SKIP_OS_CHECK=1"
+    warn "Unsupported system ($os_name), continuing because NOCAP_SKIP_OS_CHECK=1"
   else
-    fatal "Nocap Cloud supports Ubuntu 22.04 and 24.04. Found ${PRETTY_NAME:-unknown}."
+    fatal "Nocap Cloud supports Ubuntu 22.04 and 24.04. Found $os_name."
   fi
 fi
 
