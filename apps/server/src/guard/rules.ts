@@ -29,7 +29,9 @@ export const OWN_LABELS = ["nocap.app", "nocap.database", "nocap.release"];
 
 /** Splits "/v1.47/containers/json?all=1". Returns null for anything that is not a plain path. */
 export function parsePath(url: string): { path: string; query: URLSearchParams } | null {
-  const [raw = "", query = ""] = url.split("?", 2);
+  const mark = url.indexOf("?");
+  const raw = mark < 0 ? url : url.slice(0, mark);
+  const query = mark < 0 ? "" : url.slice(mark + 1);
   // No escapes, "..", or "//": the daemon could read those differently from this check.
   if (!/^\/[A-Za-z0-9_.:@/-]*$/.test(raw) || raw.includes("..") || raw.includes("//")) return null;
   return { path: raw.replace(/^\/v\d+\.\d+(?=\/)/, ""), query: new URLSearchParams(query) };
@@ -44,6 +46,13 @@ const CONTAINER = new RegExp(`^/containers/${ID}$`);
 const VOLUME = new RegExp(`^/volumes/${ID}$`);
 const NETWORK = new RegExp(`^/networks/${ID}$`);
 const NETWORK_LINK = new RegExp(`^/networks/${ID}/(connect|disconnect)$`);
+
+/** Calls that turn their connection into a stream: builds, and the output of `docker run`. */
+export function mayStream(method: string, url: string): boolean {
+  const path = parsePath(url)?.path ?? "";
+  const attach = CONTAINER_WRITE.exec(path)?.[2] === "attach";
+  return method === "POST" && (attach || path === "/session" || path === "/grpc");
+}
 
 const COMMON_READS = new Set(["/_ping", "/version", "/events", "/containers/json"]);
 

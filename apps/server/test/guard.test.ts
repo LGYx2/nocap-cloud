@@ -1,4 +1,10 @@
-import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
+import {
+  createServer,
+  request,
+  type IncomingHttpHeaders,
+  type OutgoingHttpHeaders,
+  type Server,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkContainer, panelRule, parsePath, proxyRule } from "../src/guard/rules";
@@ -124,6 +130,8 @@ describe("path rules", () => {
     ["DELETE", "/networks/nocapcloud"],
     ["POST", "/networks/nocapcloud/connect"],
     ["POST", "/images/create?fromSrc=-"],
+    ["POST", "/images/create?a?&fromSrc=-"],
+    ["POST", "/containers/create?name=nocap-1a2b3c4d&name=other"],
     ["POST", "/containers/create?name=nocap-postgres"],
     ["POST", "/containers/create"],
     ["POST", "/build"],
@@ -150,6 +158,7 @@ describe("the guard in front of a daemon", () => {
   let daemon: Server;
   let guard: Server;
   let refused: string[];
+  let offered: string[];
 
   const port = (server: Server) => (server.address() as AddressInfo).port;
   const listen = (server: Server) =>
@@ -162,6 +171,7 @@ describe("the guard in front of a daemon", () => {
 
   beforeEach(async () => {
     seen.length = 0;
+    offered = [];
     refused = [];
     daemon = createServer((req, res) => {
       const chunks: Buffer[] = [];
@@ -179,7 +189,8 @@ describe("the guard in front of a daemon", () => {
         res.end(JSON.stringify({ ok: true }));
       });
     });
-    daemon.on("upgrade", (_req, socket) => {
+    daemon.on("upgrade", (req, socket) => {
+      offered = req.headersDistinct["x-docker-expose-session-grpc-method"] ?? [];
       socket.write("HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\nhello ");
       let got = "";
       socket.on("data", (chunk: Buffer) => (got += chunk.toString()));
@@ -242,14 +253,22 @@ describe("the guard in front of a daemon", () => {
     expect((await join("nocap-postgres")).status).toBe(403);
   });
 
-  const stream = (path: string) =>
+  it("does not take parameters from a form body", async () => {
+    const res = await fetch(`http://127.0.0.1:${port(guard)}/v1.47/images/create?fromImage=x`, {
+      method: "POST",
+      body: new URLSearchParams({ fromSrc: "-" }),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  const stream = (path: string, method = "POST", headers: OutgoingHttpHeaders = {}) =>
     new Promise<string>((resolve, reject) => {
       const req = request({
         host: "127.0.0.1",
         port: port(guard),
-        method: "POST",
+        method,
         path,
-        headers: { connection: "Upgrade", upgrade: "tcp" },
+        headers: { ...headers, connection: "Upgrade", upgrade: "tcp" },
       });
       req.on("upgrade", (_res, socket, head) => {
         let text = head.toString();
@@ -266,5 +285,13 @@ describe("the guard in front of a daemon", () => {
     expect(await stream(`/v1.47/containers/${APP}/attach?stream=1`)).toBe("hello after input");
     expect(await stream("/v1.47/containers/nocap-postgres/attach?stream=1")).toBe("403");
     expect(await stream("/v1.47/exec/abc/start")).toBe("403");
+    // As a stream, the answer would come back with the environment variables in it.
+    expect(await stream("/v1.47/containers/nocap-postgres/json", "GET")).toBe("403");
+  });
+
+  it("keeps what a build offers in separate headers", async () => {
+    const methods = ["/moby.filesync.v1.FileSync/DiffCopy", "/moby.filesync.v1.Auth/Credentials"];
+    await stream("/session", "POST", { "x-docker-expose-session-grpc-method": methods });
+    expect(offered).toEqual(methods);
   });
 });
