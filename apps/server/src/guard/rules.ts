@@ -200,6 +200,7 @@ const endpoint = (value: unknown) =>
 /** Every container runs without these, whatever the request says. */
 const DROPPED = ["MKNOD", "NET_RAW"];
 const PIDS_LIMIT = 4096;
+const LOG_LIMIT = { "max-size": "20m", "max-file": "3" };
 
 export function checkContainer(body: unknown): unknown {
   const result = pick(body, "container", {
@@ -230,6 +231,7 @@ export function checkContainer(body: unknown): unknown {
         // Set below for every container, so what the request says does not matter.
         CapDrop: texts,
         SecurityOpt: texts,
+        LogConfig: () => undefined,
       }),
     NetworkingConfig: (config) =>
       pick(config, "NetworkingConfig", {
@@ -248,6 +250,8 @@ export function checkContainer(body: unknown): unknown {
   if (!OWN_LABELS.some((label) => own[label])) throw new RefusedError("a Nocap label is needed");
   host.CapDrop = DROPPED;
   host.SecurityOpt = ["no-new-privileges:true"];
+  // Without a limit, one app that writes a lot fills the disk of the server.
+  host.LogConfig = { Type: "json-file", Config: LOG_LIMIT };
   host.PidsLimit = Math.min(Number(host.PidsLimit ?? PIDS_LIMIT), PIDS_LIMIT);
   return { ...result, HostConfig: host };
 }

@@ -14,6 +14,7 @@ import { SecretBox } from "./crypto";
 import type { DatabaseService } from "./databases";
 import { detectStack } from "./detect";
 import type { GitService } from "./git";
+import type { LogStore } from "./log-store";
 import { CommandError, projectNetwork, short, type Runtime } from "./runtime";
 
 interface Logger {
@@ -30,6 +31,8 @@ export interface DeployerOptions {
   git?: GitService;
   /** Gives apps the connection URLs of their linked databases. */
   databases?: DatabaseService;
+  /** Saves what the old version wrote before it is removed. */
+  logs?: LogStore;
   /** How long a new container must stay up before traffic moves to it. */
   settleMs?: number;
 }
@@ -262,6 +265,7 @@ export class Deployer {
       }
 
       // 5. Switch over: remove older containers and mark older deployments as replaced.
+      await this.options.logs?.collect([{ id: app.id, kind: "app" }]);
       for (const container of await runtime.containers(app.id)) {
         if (container.id !== containerId && !containerId.startsWith(container.id)) {
           await runtime.remove(container.id).catch(() => undefined);

@@ -58,6 +58,7 @@ describe("container rules", () => {
         PidsLimit: 4096,
         CapDrop: ["MKNOD", "NET_RAW"],
         SecurityOpt: ["no-new-privileges:true"],
+        LogConfig: { Type: "json-file", Config: { "max-size": "20m", "max-file": "3" } },
         RestartPolicy: { Name: "unless-stopped" },
       },
       NetworkingConfig: { EndpointsConfig: { [NET]: { Aliases: ["nocap-1a2b3c4d"] } } },

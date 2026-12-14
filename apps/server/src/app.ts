@@ -20,6 +20,7 @@ import { DatabaseService } from "./databases";
 import { Deployer } from "./deployer";
 import { GitService } from "./git";
 import { ConfirmError } from "./http";
+import { LogStore } from "./log-store";
 import { Monitor } from "./monitor";
 import { applicationRoutes } from "./routes/applications";
 import { authRoutes } from "./routes/auth";
@@ -51,6 +52,7 @@ export interface AppContext {
   git: GitService;
   databases: DatabaseService;
   monitor: Monitor;
+  logs: LogStore;
   passkeys: PasskeyService;
   access: AccessList;
 }
@@ -64,6 +66,7 @@ export interface AppOptions {
   git?: GitService;
   databases?: DatabaseService;
   monitor?: Monitor;
+  logs?: LogStore;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -109,11 +112,13 @@ export async function buildApp(
 
   const runtime = options.runtime ?? new DockerCliRuntime();
   const git = options.git ?? new GitService(db, config);
-  const databases = options.databases ?? new DatabaseService({ db, config, runtime, log: app.log });
+  const logs = options.logs ?? new LogStore(runtime, config);
+  const databases =
+    options.databases ?? new DatabaseService({ db, config, runtime, logs, log: app.log });
   const deployer =
-    options.deployer ?? new Deployer({ db, config, runtime, git, databases, log: app.log });
+    options.deployer ?? new Deployer({ db, config, runtime, git, databases, logs, log: app.log });
   // Created here, started in index.ts: tests run its rounds by hand.
-  const monitor = options.monitor ?? new Monitor({ db, config, runtime, log: app.log });
+  const monitor = options.monitor ?? new Monitor({ db, config, runtime, logs, log: app.log });
   setUpAudit(db, config.NOCAP_SECRET);
   const passkeys = new PasskeyService(db);
   const access = new AccessList(db);
@@ -125,6 +130,7 @@ export async function buildApp(
     git,
     databases,
     monitor,
+    logs,
     passkeys,
     access,
   };

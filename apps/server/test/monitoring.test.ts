@@ -9,6 +9,7 @@ import {
   type ServiceLogs,
 } from "@nocap/shared";
 import { detectStack } from "../src/detect";
+import { LogStore } from "../src/log-store";
 import { inOrder, lineReader, short } from "../src/runtime";
 import { admin, confirm, createTestApp, sessionCookie, type TestContext } from "./helpers";
 
@@ -211,6 +212,9 @@ describe("stack detection", () => {
 describe("logs of every service", () => {
   const logs = async (query = ""): Promise<ServiceLogs> =>
     (await call("GET", `/api/monitoring/logs${query}`)).json();
+  /** A time some seconds ago, the way Docker writes it. */
+  const ago = (seconds: number) =>
+    new Date(Date.now() - seconds * 1000).toISOString().replace("Z", "000000Z");
 
   async function appAndDatabase() {
     const app = await deployedApp();
@@ -228,11 +232,8 @@ describe("logs of every service", () => {
 
   it("puts the lines of apps and databases in one list, by time", async () => {
     const { app, database, appContainer, dbContainer } = await appAndDatabase();
-    t.runtime.output.set(
-      appContainer,
-      "2026-01-31T10:00:00.100000000Z GET / 200\n2026-01-31T10:00:02.000000000Z GET /a 404",
-    );
-    t.runtime.output.set(dbContainer, "2026-01-31T10:00:01.000000000Z LOG: ready\nno time here");
+    t.runtime.output.set(appContainer, `${ago(30)} GET / 200\n${ago(10)} GET /a 404`);
+    t.runtime.output.set(dbContainer, `${ago(20)} LOG: ready\nno time here`);
 
     const data = await logs("?range=1h");
     expect(data.lines.map((l) => [l.service, l.text])).toEqual([
@@ -241,24 +242,94 @@ describe("logs of every service", () => {
       [app.id, "GET /a 404"],
     ]);
     expect(data).toMatchObject({ range: "1h", cut: false, unread: [] });
-    expect(t.runtime.calls).toContain(`logs ${appContainer} 1h`);
+    // Asking again reads the same log and must not save it twice.
+    expect((await logs("?range=1h")).lines).toHaveLength(3);
   });
 
-  it("keeps to one project or one service, and to the ranges it knows", async () => {
+  it("filters by project, service, time, text and level", async () => {
     const { app, database, appContainer } = await appAndDatabase();
-    t.runtime.output.set(appContainer, "2026-01-31T10:00:00.100000000Z hello");
+    t.runtime.output.set(
+      appContainer,
+      [
+        `${ago(7200)} GET /old 200`,
+        `${ago(30)} WARN slow query`,
+        `${ago(20)} ERROR no answer`,
+        `${ago(10)} POST /orders 502 9ms`,
+      ].join("\n"),
+    );
+    const texts = async (query: string) => (await logs(query)).lines.map((l) => l.text);
     const other = (await call("POST", "/api/projects", { name: "Other" })).json().project.id;
 
     expect((await logs(`?project=${other}`)).services).toEqual([]);
     const one = await logs(`?project=${projectId}&service=${database.id}&range=9y`);
     expect(one.services.map((s) => s.id)).toEqual([app.id, database.id]);
     expect(one).toMatchObject({ range: "15m", lines: [] });
+    expect(await texts("")).toHaveLength(3);
+    expect(await texts("?range=24h")).toHaveLength(4);
+    expect(await texts("?search=SLOW")).toEqual(["WARN slow query"]);
+    expect(await texts("?level=error")).toEqual(["ERROR no answer", "POST /orders 502 9ms"]);
+    expect(await texts("?level=warn")).toEqual(["WARN slow query"]);
+  });
+
+  it("keeps the old lines when a deployment replaces the container", async () => {
+    const { app, appContainer } = await appAndDatabase();
+    t.runtime.output.set(appContainer, `${ago(30)} from the old version`);
+    await call("POST", `/api/applications/${app.id}/deploy`);
+    await t.deployer.idle();
+    const next = (await t.runtime.containers(app.id))[0]?.id ?? "";
+    expect(next).not.toBe(appContainer);
+    t.runtime.output.set(next, `${ago(5)} from the new version`);
+    expect((await logs()).lines.map((l) => l.text)).toEqual([
+      "from the old version",
+      "from the new version",
+    ]);
+  });
+
+  it("carries on after a restart without saving lines twice", async () => {
+    const { app, appContainer } = await appAndDatabase();
+    const config = { DATA_DIR: t.dataDir };
+    const first = `${ago(30)} one`;
+    t.runtime.output.set(appContainer, first);
+    await new LogStore(t.runtime, config).collect([{ id: app.id, kind: "app" }]);
+    t.runtime.output.set(appContainer, `${first}\n${ago(10)} two`);
+    const store = new LogStore(t.runtime, config);
+    await store.collect([{ id: app.id, kind: "app" }]);
+    const found = await store.search({ services: [app.id], since: new Date(0), limit: 10 });
+    expect(found.lines.map((l) => l.text)).toEqual(["one", "two"]);
+  });
+
+  it("deletes logs after a week, and with their app", async () => {
+    const { app, appContainer } = await appAndDatabase();
+    const store = new LogStore(t.runtime, { DATA_DIR: t.dataDir });
+    t.runtime.output.set(appContainer, `${ago(9 * 86_400)} old\n${ago(10)} new`);
+    await store.collect([{ id: app.id, kind: "app" }]);
+    const all = async () =>
+      (await store.search({ services: [app.id], since: new Date(0), limit: 10 })).lines.length;
+    expect(await all()).toBe(2);
+    await store.cleanup([app.id]);
+    expect(await all()).toBe(1);
+
+    await confirm(t);
+    expect((await call("DELETE", `/api/applications/${app.id}`)).statusCode).toBe(204);
+    expect(await all()).toBe(0);
+  });
+
+  it("stops saving a day that is already too big", async () => {
+    const { app, appContainer } = await appAndDatabase();
+    const store = new LogStore(t.runtime, { DATA_DIR: t.dataDir }, { maxDayBytes: 20 });
+    const now = ago(0).slice(0, 10);
+    for (const second of ["01", "02", "03"]) {
+      t.runtime.output.set(appContainer, `${now}T00:00:${second}.000000000Z line ${second}`);
+      await store.collect([{ id: app.id, kind: "app" }]);
+    }
+    const found = await store.search({ services: [app.id], since: new Date(0), limit: 10 });
+    expect(found.lines.map((l) => l.text)).toEqual(["line 01"]);
   });
 
   it("names the services it could not read and still shows the others", async () => {
     const { appContainer, dbContainer } = await appAndDatabase();
     t.runtime.output.set(appContainer, new Error("Docker is not reachable"));
-    t.runtime.output.set(dbContainer, "2026-01-31T10:00:00.000000000Z ready");
+    t.runtime.output.set(dbContainer, `${ago(10)} ready`);
     const data = await logs();
     expect(data.unread).toEqual(["Docs"]);
     expect(data.lines).toHaveLength(1);
@@ -266,14 +337,17 @@ describe("logs of every service", () => {
 
   it("says when older lines were left out", async () => {
     const { appContainer } = await appAndDatabase();
+    const at = ago(60).slice(0, 19);
     t.runtime.output.set(
       appContainer,
-      Array.from(
-        { length: 1000 },
-        (_, i) => `2026-01-31T10:00:00.${String(i).padStart(9, "0")}Z x`,
-      ).join("\n"),
+      Array.from({ length: 2100 }, (_, i) => `${at}.${String(i).padStart(9, "0")}Z ${i}`).join(
+        "\n",
+      ),
     );
-    expect((await logs()).cut).toBe(true);
+    const data = await logs();
+    expect(data.cut).toBe(true);
+    expect(data.lines).toHaveLength(2000);
+    expect(data.lines.at(-1)?.text).toBe("2099");
   });
 
   it("needs a sign-in", async () => {

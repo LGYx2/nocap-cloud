@@ -39,6 +39,7 @@ import {
   type SessionInfo,
 } from "@nocap/shared";
 import { DATABASE_ENGINES, stackFromImage, type StackId } from "@nocap/shared/catalog";
+import { logLevel } from "@nocap/shared/log-level";
 import {
   LOG_RANGES,
   type LogRange,
@@ -933,6 +934,7 @@ const LOG_RANGE_MS: Record<LogRange, number> = {
   "15m": 900_000,
   "1h": 3_600_000,
   "24h": 86_400_000,
+  "7d": 7 * 86_400_000,
 };
 
 function serviceLogs(state: DemoState, query: URLSearchParams, now: number): ServiceLogs {
@@ -955,6 +957,8 @@ function serviceLogs(state: DemoState, query: URLSearchParams, now: number): Ser
       })),
   ];
   const only = query.get("service");
+  const level = query.get("level");
+  const needle = query.get("search")?.toLowerCase() ?? "";
   return {
     range,
     services: sources.map((s) => s.of),
@@ -969,7 +973,12 @@ function serviceLogs(state: DemoState, query: URLSearchParams, now: number): Ser
             return { at: line.slice(0, space), service: s.of.id, text: line.slice(space + 1) };
           }),
       )
-      .filter((line) => line.at >= since)
+      .filter(
+        (line) =>
+          line.at >= since &&
+          line.text.toLowerCase().includes(needle) &&
+          (!level || logLevel(line.text) === level),
+      )
       .sort((a, b) => a.at.localeCompare(b.at)),
     cut: false,
     unread: [],

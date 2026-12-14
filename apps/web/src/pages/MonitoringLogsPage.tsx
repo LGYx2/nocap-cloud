@@ -17,6 +17,7 @@ const RANGE_LABEL: Record<LogRange, string> = {
   "15m": "Last 15 minutes",
   "1h": "Last hour",
   "24h": "Last 24 hours",
+  "7d": "Last 7 days",
 };
 
 const LEVELS = [
@@ -40,7 +41,7 @@ export function MonitoringLogsPage() {
     <Page
       crumbs={[{ label: "Monitoring" }]}
       title="Monitoring"
-      description={`What every app and database${project ? ` in ${name ?? "this project"}` : ""} wrote, in one place. A new deployment starts a new log.`}
+      description={`What every app and database${project ? ` in ${name ?? "this project"}` : ""} wrote, in one place. Kept for 7 days.`}
       actions={
         project ? null : (
           <ProjectFilter onPick={(id) => void navigate({ search: { project: id } })} />
@@ -62,9 +63,20 @@ function ServiceLogs({ project }: { project?: string }) {
   const [service, setService] = useState<string>();
   const [level, setLevel] = useState<Level>("all");
   const [search, setSearch] = useState("");
+  // The lines on screen are filtered at once; the server looks through the rest a moment later.
+  const [asked, setAsked] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setAsked(search.trim()), 350);
+    return () => clearTimeout(timer);
+  }, [search]);
   const { data, error, isPlaceholderData } = useQuery(
-    serviceLogsQuery({ range, project, service }),
+    serviceLogsQuery({
+      ...{ range, project, service },
+      level: level === "all" ? undefined : level,
+      search: asked || undefined,
+    }),
   );
+  const filtered = level !== "all" || search.trim() !== "";
 
   const services = useMemo(
     () =>
@@ -167,14 +179,14 @@ function ServiceLogs({ project }: { project?: string }) {
             lines={lines}
             services={services}
             query={query}
-            dated={range === "24h"}
+            dated={range === "24h" || range === "7d"}
             busy={isPlaceholderData}
             empty={
               !data
                 ? error
                   ? "No lines to show."
                   : "Reading the logs…"
-                : data.lines.length
+                : filtered
                   ? "No lines match these filters."
                   : "Nothing was written in this time."
             }
@@ -182,8 +194,8 @@ function ServiceLogs({ project }: { project?: string }) {
         </div>
         {data?.cut ? (
           <p className="text-[13px] text-muted-foreground">
-            There is more than fits here, so you see the newest lines. Pick a shorter time
-            {project ? " or one service" : " or a project"} to see the rest.
+            There is more than fits here, so you see the newest lines. Search, or pick a shorter
+            time or {project ? "one service" : "a project"}, to see the rest.
           </p>
         ) : null}
       </div>

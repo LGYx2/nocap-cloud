@@ -185,6 +185,7 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       const containers = await runtime.containers(current.id).catch(() => []);
       for (const container of containers) await runtime.remove(container.id).catch(() => undefined);
       await db.delete(applications).where(eq(applications.id, current.id));
+      await ctx.logs.forget(current.id);
       await record(request, "application.deleted", current.id, { name: current.name });
       return reply.code(204).send();
     },

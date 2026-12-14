@@ -1,4 +1,5 @@
 import { QueryClient, queryOptions } from "@tanstack/react-query";
+import type { LogLevel } from "@nocap/shared/log-level";
 import type {
   AccessSettings,
   Application,
@@ -231,13 +232,18 @@ export const serviceSeriesQuery = (id: string, range: MonitorRange) =>
   });
 
 /** Reading logs costs the server a Docker command per service, so it asks twice a minute. */
-export const serviceLogsQuery = (filter: { range: LogRange; project?: string; service?: string }) =>
+export const serviceLogsQuery = (filter: {
+  range: LogRange;
+  project?: string;
+  service?: string;
+  level?: LogLevel;
+  search?: string;
+}) =>
   queryOptions({
     queryKey: ["monitoring", "logs", filter] as const,
     queryFn: () => {
-      const query = new URLSearchParams({ range: filter.range });
-      if (filter.project) query.set("project", filter.project);
-      if (filter.service) query.set("service", filter.service);
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries(filter)) if (value) query.set(key, value);
       return api<ServiceLogs>(`/api/monitoring/logs?${query}`);
     },
     refetchInterval: 30_000,

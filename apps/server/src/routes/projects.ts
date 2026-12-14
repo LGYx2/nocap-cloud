@@ -141,6 +141,7 @@ export async function projectRoutes(app: FastifyInstance, ctx: AppContext): Prom
       for (const { id } of dbs) await service.destroy(id).catch(() => undefined);
       await runtime.removeNetwork(projectNetwork(current.id)).catch(() => undefined);
       await db.delete(projects).where(eq(projects.id, current.id));
+      for (const { id } of [...apps, ...dbs]) await ctx.logs.forget(id);
       await audit(
         db,
         {

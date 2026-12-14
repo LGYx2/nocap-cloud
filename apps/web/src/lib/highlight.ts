@@ -1,6 +1,8 @@
 // Light syntax coloring for build and app logs. No library: one regex pass per line, cached,
 // so a log that grows every second only colors its new lines.
 
+import { logLevel } from "@nocap/shared/log-level";
+
 export type TokenKind =
   | "dim" // timestamps, digests, durations
   | "link" // URLs
@@ -53,11 +55,6 @@ const STATUS: Record<string, TokenKind> = { "2": "ok", "3": "info", "4": "warn",
 
 const METHOD = /^(?:GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE)$/;
 
-const ERROR_LINE = /\b(?:ERROR|ERR!|FATAL|PANIC|Error:|error:|exit code: ?[1-9]|exit code [1-9])/;
-/** A request answered with 5xx, as in "GET /orders 502 12ms". */
-const SERVER_ERROR = /\b(?:GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE) \S+ 5\d\d(?=\s|$)/;
-const WARN_LINE = /\b(?:WARN|WARNING|Warning:|DEPRECATED)\b/;
-
 function tokenize(line: string): Token[] {
   const tokens: Token[] = [];
   let last = 0;
@@ -99,9 +96,7 @@ function classify(line: string): LineKind {
   if (line.startsWith("==> Failed")) return "step-failed";
   if (line.startsWith("==> Done")) return "step-done";
   if (line.startsWith("==>")) return "step";
-  if (ERROR_LINE.test(line) || SERVER_ERROR.test(line)) return "error";
-  if (WARN_LINE.test(line)) return "warn";
-  return "plain";
+  return logLevel(line);
 }
 
 const cache = new Map<string, Line>();

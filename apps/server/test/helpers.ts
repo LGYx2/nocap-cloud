@@ -11,6 +11,7 @@ import { loadConfig } from "../src/config";
 import { DatabaseService } from "../src/databases";
 import { Deployer } from "../src/deployer";
 import { GitService } from "../src/git";
+import { LogStore } from "../src/log-store";
 import { Monitor, type CheckResult } from "../src/monitor";
 import { fakeGitHosts } from "./fake-git";
 import { FakeRuntime } from "./fake-runtime";
@@ -18,6 +19,7 @@ import { FakeRuntime } from "./fake-runtime";
 export interface TestContext {
   app: FastifyInstance;
   db: Database;
+  dataDir: string;
   runtime: FakeRuntime;
   deployer: Deployer;
   databases: DatabaseService;
@@ -52,8 +54,13 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
   const hosts = fakeGitHosts();
   const git = new GitService(db, config, hosts.fetch);
   const quiet = { info: () => {}, error: () => {} };
-  const databases = new DatabaseService({ db, config, runtime, log: quiet });
-  const deployer = new Deployer({ db, config, runtime, git, databases, log: quiet, settleMs: 0 });
+  const logs = new LogStore(runtime, config);
+  const databases = new DatabaseService({ db, config, runtime, logs, log: quiet });
+  const deployer = new Deployer({
+    ...{ db, config, runtime, git, databases, logs },
+    log: quiet,
+    settleMs: 0,
+  });
   // Apps answer unless a test says otherwise; alerts are collected instead of sent.
   const down = new Set<string>();
   const alerts: Array<Record<string, unknown>> = [];
@@ -62,6 +69,7 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
     db,
     config,
     runtime,
+    logs,
     log: quiet,
     check: async (url): Promise<CheckResult> =>
       [...down].some((part) => url.includes(part))
@@ -80,12 +88,13 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
       uptime: 1000,
     }),
   });
-  const app = await buildApp({ db, config, runtime, deployer, git, databases, monitor });
+  const app = await buildApp({ db, config, runtime, deployer, git, databases, monitor, logs });
   await app.ready();
 
   return {
     app,
     db,
+    dataDir,
     runtime,
     deployer,
     databases,

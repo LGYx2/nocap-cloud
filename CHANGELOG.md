@@ -56,7 +56,8 @@ All notable changes to this project are documented here. The format follows
 - Log colors tell reads, changes, slow answers and failures apart, and a menu keeps only the lines
   with warnings or errors.
 - Monitoring has a Logs page: what every app and database wrote, in one list, by project, service,
-  time, level and search.
+  time, level and search. Logs are kept for 7 days, also when a deployment replaces the container.
+- Containers keep at most 60 MB of log each, so an app that writes a lot cannot fill the disk.
 
 ### Security
 

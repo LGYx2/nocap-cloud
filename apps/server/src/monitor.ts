@@ -16,6 +16,7 @@ import {
 import type { IncidentKind, ServerStats } from "@nocap/shared";
 import type { Config } from "./config";
 import { SecretBox } from "./crypto";
+import type { LogStore } from "./log-store";
 import { short, type Runtime } from "./runtime";
 import { serverStats } from "./server-stats";
 
@@ -36,6 +37,7 @@ export interface MonitorOptions {
   config: Config;
   runtime: Runtime;
   log: Logger;
+  logs?: LogStore;
   check?: HttpCheck;
   send?: SendAlert;
   stats?: () => Promise<ServerStats>;
@@ -158,6 +160,10 @@ export class Monitor {
 
     // Without Docker nothing can answer, and that is not the apps' fault.
     if (stats) await this.checkApps(apps, now);
+    await this.options.logs?.collect([
+      ...apps.map(({ id }) => ({ id, kind: "app" as const })),
+      ...dbs.map(({ id }) => ({ id, kind: "database" as const })),
+    ]);
     await this.failedDeployments(now);
     await this.serverLimits(server, now);
   }
@@ -349,6 +355,16 @@ export class Monitor {
     const { db } = this.options;
     const day = 86_400_000;
     const old = new Date(now.getTime() - KEEP_METRICS_DAYS * day);
+    if (this.options.logs) {
+      const [apps, dbs] = await Promise.all([
+        db.select({ id: applications.id }).from(applications),
+        db.select({ id: databases.id }).from(databases),
+      ]);
+      await this.options.logs.cleanup(
+        [...apps, ...dbs].map(({ id }) => id),
+        now,
+      );
+    }
     await db.delete(metrics).where(lt(metrics.at, old));
     await db.delete(uptimeChecks).where(lt(uptimeChecks.at, old));
     await db

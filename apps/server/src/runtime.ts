@@ -73,7 +73,7 @@ export interface Runtime {
   isRunning(containerId: string): Promise<boolean>;
   containers(appId: string): Promise<AppContainer[]>;
   remove(containerId: string): Promise<void>;
-  /** The newest lines of a container, each with its time. `since` is a duration like "15m". */
+  /** The newest lines of a container, each with its time. `since` is a time Docker wrote. */
   logs(containerId: string, tail: number, since?: string): Promise<string>;
   action(containerId: string, action: AppAction): Promise<void>;
   /** Runs a command to completion in a throwaway container (release commands). */
@@ -217,6 +217,8 @@ const HARDENING = [
   ...["--security-opt", "no-new-privileges:true"],
   ...["--cap-drop", "NET_RAW", "--cap-drop", "MKNOD"],
   ...["--pids-limit", "4096"],
+  // Docker keeps every line of a container forever unless told otherwise.
+  ...["--log-driver", "json-file", "--log-opt", "max-size=20m", "--log-opt", "max-file=3"],
 ];
 
 interface ExecOptions {
