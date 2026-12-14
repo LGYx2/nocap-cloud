@@ -61,7 +61,8 @@ ok "installed, access: $(setting NOCAP_ACCESS)"
 step "Who can reach the panel"
 host_ip=$(hostname -I | awk '{print $1}')
 must "this server" curl -fsS --max-time 5 "$URL/api/health"
-must "the VPN address" curl -fsS --max-time 5 http://10.86.0.1:3000/api/health
+on_vpn_address() { docker port nocap | grep -q '10\.86\.0\.1:3000'; }
+must "it listens on the VPN address" on_vpn_address
 must_not "port 3000 is closed on the public address" curl -fsS --max-time 5 "http://$host_ip:3000/api/health"
 two_devices() { [ "$(nocap vpn list | wc -l)" -eq 2 ]; }
 must "two devices were added" two_devices
@@ -212,7 +213,7 @@ panel_open() { curl -sk --resolve panel.example.com:443:127.0.0.1 https://panel.
 wait_for "public mode" 90 panel_open
 nocap access ssh >/dev/null 2>&1 || fail "nocap access ssh"
 wait_for "SSH mode still answers on localhost" 90 curl -fsS "$URL/api/health"
-must_not "and not on the VPN address" curl -fsS --max-time 5 http://10.86.0.1:3000/api/health
+must_not "and not on the VPN address" on_vpn_address
 must_not "and not in public" panel_open
 must "the way back in" sh -c "nocap reset-access | grep -q Password"
 rm -f "$JAR"

@@ -1,5 +1,11 @@
 // Passes Docker API requests on to the real daemon after checking them against the rules.
-import { createServer, request as httpRequest, type IncomingMessage, type Server } from "node:http";
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type Server,
+} from "node:http";
 import type { Duplex } from "node:stream";
 import { isStackContainer, mayStream, OWN_LABELS, RefusedError, type Verdict } from "./rules";
 
@@ -14,6 +20,7 @@ interface Container {
   Config?: { Labels?: Record<string, string> | null; Env?: string[] | null };
 }
 
+const OFFERED = "x-docker-expose-session-grpc-method";
 const MAX_BODY = 4 * 1024 * 1024;
 
 async function readAll(stream: IncomingMessage): Promise<Buffer> {
@@ -25,6 +32,15 @@ async function readAll(stream: IncomingMessage): Promise<Buffer> {
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks);
+}
+
+/**
+ * Headers for a stream to the daemon. A build names each thing it offers in a header of its own,
+ * all with the same name. Node joins those into one line, which Docker does not split again.
+ */
+function streamHeaders(request: IncomingMessage): OutgoingHttpHeaders {
+  const offered = request.headersDistinct[OFFERED];
+  return offered ? { ...request.headers, [OFFERED]: offered } : request.headers;
 }
 
 export function createGuard({ rule, daemon, log }: GuardOptions): Server {
@@ -167,7 +183,7 @@ export function createGuard({ rule, daemon, log }: GuardOptions): Server {
           ...daemon,
           method: request.method,
           path: request.url,
-          headers: request.headers,
+          headers: streamHeaders(request),
         });
         call.on("upgrade", (answer, upstream, first) => {
           socket.write(headerText(answer));
