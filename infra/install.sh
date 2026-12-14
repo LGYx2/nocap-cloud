@@ -182,6 +182,8 @@ latest_version() {
   curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
     | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1
 }
+# A test version such as v1.0.0-rc.1 comes before v1.0.0: "~" sorts before the end of a line.
+newest_of() { printf '%s\n%s\n' "$1" "$2" | tr - '~' | sort -V | tail -n 1 | tr '~' -; }
 current=""
 [ "$existing" -eq 0 ] || current=$(sed -n 's/^NOCAP_VERSION=//p' "$INSTALL_DIR/.env" | tr -d "'")
 [ "$UPDATE" -eq 0 ] || [ "$existing" -eq 1 ] || fatal "Nocap Cloud is not installed in $INSTALL_DIR"
@@ -189,7 +191,7 @@ current=""
 if [ -z "$VERSION" ]; then
   if [ "$existing" -eq 1 ] && [ "$UPDATE" -eq 0 ]; then VERSION="$current"; else VERSION=$(latest_version); fi
   if [ "$UPDATE" -eq 1 ] && [ -n "$VERSION" ]; then
-    newest=$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)
+    newest=$(newest_of "$current" "$VERSION")
     if [ "$newest" = "$current" ]; then
       info "Nocap Cloud $current is the latest version."
       exit 0
