@@ -43,6 +43,11 @@ export class Certificates {
 
   constructor(private readonly read: ReadCertificate = readCertificate) {}
 
+  /** Reads it again the next time. */
+  forget(hostname: string): void {
+    this.cache.delete(hostname);
+  }
+
   async get(hostname: string, now = Date.now()): Promise<CertificateInfo> {
     const hit = this.cache.get(hostname);
     if (hit && hit.until > now) return hit.info;

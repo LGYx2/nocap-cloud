@@ -7,7 +7,7 @@ import { api, ApiRequestError } from "../api";
 import { Dialog } from "../components/dialog";
 import { CheckIcon, EyeIcon, TrashIcon } from "../components/icons";
 import { CodeValue } from "../components/code";
-import { AddDomain, AppDomains, DnsHelp } from "../components/domains";
+import { AddDomain, AppDomains, MovingGuide } from "../components/domains";
 import { CopyButton, Panel } from "../components/panel";
 import { Alert, Button, Field } from "../components/ui";
 import { queryClient, refreshApps, settingsQuery } from "../queries";
@@ -24,7 +24,7 @@ export function DomainsTab({ app }: { app: Application }) {
         <AddDomain apps={[app]} />
         <AppDomains app={app} />
       </div>
-      <DnsHelp />
+      <MovingGuide />
     </div>
   );
 }

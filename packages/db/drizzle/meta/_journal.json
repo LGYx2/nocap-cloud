@@ -78,6 +78,13 @@
       "when": 1797276875178,
       "tag": "0010_env_vars_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797277663824,
+      "tag": "0011_domain_status",
+      "breakpoints": true
     }
   ]
 }

@@ -178,14 +178,33 @@ export const domainInputSchema = z.object({
     .regex(/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, {
       error: "Enter a domain, like app.example.com",
     }),
+  /** Also add the same name with www., which sends visitors on to this one. */
+  www: z.boolean().default(false),
 });
 export type DomainInput = z.input<typeof domainInputSchema>;
+
+export const domainUpdateSchema = z.object({
+  /** Another domain of the same app, or null to open the app. */
+  redirectTo: z.string().trim().toLowerCase().max(253).nullable(),
+});
+export type DomainUpdate = z.input<typeof domainUpdateSchema>;
 
 export interface Domain {
   id: string;
   applicationId: string;
   hostname: string;
   https: boolean;
+  /** The domain it sends visitors on to, or null when it opens the app. */
+  redirectTo: string | null;
+  /** When its DNS was last looked up, or null before the first time. */
+  checkedAt: string | null;
+  pointsHere: boolean;
+  /** The other address it points to. Null when it has no record yet. */
+  pointsTo: string | null;
+  /** An IPv6 record next to the right one, which may lead visitors somewhere else. */
+  ipv6: string | null;
+  /** It answers with a valid certificate. */
+  hasCertificate: boolean;
   createdAt: string;
 }
 

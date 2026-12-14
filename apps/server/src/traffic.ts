@@ -113,7 +113,7 @@ export function readVisit(line: string): Visit | null {
     return null;
   }
   const text = (key: string) => (typeof entry[key] === "string" ? (entry[key] as string) : "");
-  const router = /^(nocap-[0-9a-f]{8})@docker$/.exec(text("RouterName"))?.[1];
+  const router = /^(nocap-[0-9a-f]{8})(?:-[0-9a-f]{8}@file|@docker)$/.exec(text("RouterName"))?.[1];
   if (!router) return null;
 
   const status = Number(entry.DownstreamStatus) || 0;

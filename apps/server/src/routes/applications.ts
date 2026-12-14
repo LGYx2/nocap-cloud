@@ -16,6 +16,7 @@ import {
   applicationUpdateSchema,
   canGoBack,
   domainInputSchema,
+  domainUpdateSchema,
   envVarsSchema,
   isPublicVariable,
   type AppAction,
@@ -191,6 +192,7 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       const containers = await runtime.containers(current.id).catch(() => []);
       for (const container of containers) await runtime.remove(container.id).catch(() => undefined);
       await db.delete(applications).where(eq(applications.id, current.id));
+      await ctx.domains.write();
       await ctx.logs.forget(current.id);
       await record(request, "application.deleted", current.id, { name: current.name });
       return reply.code(204).send();
@@ -376,31 +378,99 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
           fields: { hostname: "This is the panel's own domain" },
         });
       }
+      const names = [input.hostname];
+      if (input.www && !input.hostname.startsWith("www.")) names.push(`www.${input.hostname}`);
       const [taken] = await db
-        .select({ id: domains.id })
+        .select({ hostname: domains.hostname })
         .from(domains)
-        .where(eq(domains.hostname, input.hostname));
+        .where(inArray(domains.hostname, names));
       if (taken) {
+        const it = taken.hostname === input.hostname ? "This domain" : taken.hostname;
         return reply.code(400).send({
           error: "Check the highlighted fields",
-          fields: { hostname: "This domain is already used by an app" },
+          fields: { hostname: `${it} is already used by an app` },
         });
       }
-      const [row] = await db
+      const rows = await db
         .insert(domains)
-        .values({ applicationId: current.id, hostname: input.hostname })
+        .values(
+          names.map((hostname, n) => ({
+            ...{ applicationId: current.id, hostname },
+            redirectTo: n > 0 ? input.hostname : null,
+          })),
+        )
         .returning();
+      const [row] = rows;
       if (!row) throw new Error("Domain was not created");
-      await record(request, "domain.created", row.id, { hostname: row.hostname });
-      return reply.code(201).send({ domain: toDomain(row) });
+      for (const { id, hostname } of rows)
+        await record(request, "domain.created", id, { hostname });
+      await ctx.domains.write();
+      const [checked = row] = await Promise.all(rows.map((each) => ctx.domains.check(each)));
+      return reply.code(201).send({ domain: toDomain(checked) });
     },
   );
 
-  app.delete<IdParams>("/api/domains/:id", { preHandler: requireAuth }, async (request, reply) => {
-    if (!UUID.test(request.params.id)) throw new HttpError(404, "Domain not found");
-    const [row] = await db.delete(domains).where(eq(domains.id, request.params.id)).returning();
+  const findDomain = async (id: string) => {
+    const [row] = UUID.test(id) ? await db.select().from(domains).where(eq(domains.id, id)) : [];
     if (!row) throw new HttpError(404, "Domain not found");
-    await record(request, "domain.deleted", row.id, { hostname: row.hostname });
+    return row;
+  };
+
+  // Looks up the DNS and the certificate again, for someone who just changed a record.
+  app.post<IdParams>(
+    "/api/domains/:id/check",
+    { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+    async (request) => {
+      const row = await findDomain(request.params.id);
+      ctx.certificates.forget(row.hostname);
+      return { domain: toDomain(await ctx.domains.check(row)) };
+    },
+  );
+
+  app.patch<IdParams>("/api/domains/:id", { preHandler: requireAuth }, async (request, reply) => {
+    const input = parseBody(domainUpdateSchema, request, reply);
+    if (!input) return;
+    const current = await findDomain(request.params.id);
+    const { redirectTo } = input;
+    if (redirectTo) {
+      const siblings = await db
+        .select()
+        .from(domains)
+        .where(eq(domains.applicationId, current.applicationId));
+      const target = siblings.find((d) => d.hostname === redirectTo && d.id !== current.id);
+      if (!target) throw new HttpError(400, "Choose another domain of this app");
+      // One step only, so a redirect can never go round in circles.
+      if (target.redirectTo) throw new HttpError(400, `${redirectTo} is a redirect itself`);
+      if (siblings.some((d) => d.redirectTo === current.hostname)) {
+        throw new HttpError(400, "Another domain redirects to this one. Change that one first.");
+      }
+    }
+    const [row] = await db
+      .update(domains)
+      .set({ redirectTo })
+      .where(eq(domains.id, current.id))
+      .returning();
+    if (!row) throw new HttpError(404, "Domain not found");
+    await ctx.domains.write();
+    await record(request, "domain.updated", row.id, { hostname: row.hostname, redirectTo });
+    return { domain: toDomain(row) };
+  });
+
+  app.delete<IdParams>("/api/domains/:id", { preHandler: requireAuth }, async (request, reply) => {
+    const current = await findDomain(request.params.id);
+    await db.delete(domains).where(eq(domains.id, current.id));
+    // Domains that led here open the app themselves from now on.
+    await db
+      .update(domains)
+      .set({ redirectTo: null })
+      .where(
+        and(
+          eq(domains.applicationId, current.applicationId),
+          eq(domains.redirectTo, current.hostname),
+        ),
+      );
+    await ctx.domains.write();
+    await record(request, "domain.deleted", current.id, { hostname: current.hostname });
     return reply.code(204).send();
   });
 
@@ -501,6 +571,12 @@ function toDomain(row: typeof domains.$inferSelect): Domain {
     applicationId: row.applicationId,
     hostname: row.hostname,
     https: row.https,
+    redirectTo: row.redirectTo,
+    checkedAt: row.checkedAt?.toISOString() ?? null,
+    pointsHere: row.pointsHere,
+    pointsTo: row.pointsTo,
+    ipv6: row.ipv6,
+    hasCertificate: row.hasCertificate,
     createdAt: row.createdAt.toISOString(),
   };
 }

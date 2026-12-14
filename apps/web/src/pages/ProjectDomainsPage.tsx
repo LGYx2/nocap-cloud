@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
-import { AddDomain, AppDomains, DnsHelp } from "../components/domains";
+import { AddDomain, AppDomains, MovingGuide } from "../components/domains";
 import { GlobeIcon } from "../components/icons";
 import { Alert } from "../components/ui";
 import { projectApplicationsQuery, projectQuery } from "../queries";
@@ -38,7 +38,7 @@ export function ProjectDomainsPage() {
               <AppDomains key={app.id} app={app} link />
             ))}
           </div>
-          <DnsHelp />
+          <MovingGuide />
         </div>
       )}
     </Page>

@@ -140,6 +140,36 @@ must_not "visitor addresses and what comes after the ? are not written down" sh 
 must_not "the panel is not on the public ports" sh -c \
   "curl -sk -H 'Host: nocap.invalid' https://127.0.0.1/api/health | grep -q '\"status\"'"
 
+step "Domains change without a new deploy"
+opens() { curl -sk --max-time 5 --resolve "$1:443:127.0.0.1" "https://$1/" | grep -q 'Welcome to nginx'; }
+closed() { ! opens "$1"; }
+later=$(call POST "/api/applications/$web/domains" '{"hostname":"later.example.com","www":true}' | first)
+[ -n "$later" ] || fail "a second domain"
+wait_for "a new domain opens the app" 20 opens later.example.com
+redirects() {
+  curl -skI --resolve www.later.example.com:443:127.0.0.1 'https://www.later.example.com/a?b=c' \
+    | grep -qi '^location: https://later.example.com/a?b=c'
+}
+wait_for "www redirects and keeps the path" 20 redirects
+call DELETE "/api/domains/$later" >/dev/null
+wait_for "a removed domain is closed" 20 closed later.example.com
+must "the other domain still works" opens smoke.example.com
+# Someone visits all the time while a new version takes over.
+rm -f /tmp/missed /tmp/visits-done
+( while [ ! -f /tmp/visits-done ]; do opens smoke.example.com || echo x >> /tmp/missed; sleep 0.2; done ) &
+visits=$!
+call POST "/api/applications/$web/deploy" >/dev/null
+replaced() {
+  now=$(container "$web")
+  [ -n "$now" ] && [ "$now" != "$web_c" ] \
+    && [ "$(docker ps -q --filter "label=nocap.app=$web" | wc -l)" -eq 1 ]
+}
+wait_for "a new version takes over" 120 replaced
+touch /tmp/visits-done
+wait "$visits" || true
+must "no visit failed meanwhile" test ! -s /tmp/missed
+web_c=$(container "$web")
+
 step "Builds go through the guard"
 rm -rf /tmp/build && mkdir /tmp/build
 printf 'FROM nginx:alpine\nRUN echo built > /built\n' > /tmp/build/Dockerfile

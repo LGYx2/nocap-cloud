@@ -14,9 +14,10 @@ import type { Config } from "./config";
 import { SecretBox } from "./crypto";
 import type { DatabaseService } from "./databases";
 import { detectStack } from "./detect";
+import type { DomainService } from "./domains";
 import type { GitService } from "./git";
 import type { LogStore } from "./log-store";
-import { CommandError, projectNetwork, short, type Runtime } from "./runtime";
+import { CommandError, containerName, projectNetwork, short, type Runtime } from "./runtime";
 
 interface Logger {
   info: (obj: unknown, msg?: string) => void;
@@ -34,6 +35,10 @@ export interface DeployerOptions {
   databases?: DatabaseService;
   /** Saves what the old version wrote before it is removed. */
   logs?: LogStore;
+  /** Sends visitors to the new version. */
+  domains?: DomainService;
+  /** How long Traefik gets to follow, before the old container goes away. */
+  moveMs?: number;
   /** How long a new container must stay up before traffic moves to it. */
   settleMs?: number;
 }
@@ -286,7 +291,6 @@ export class Deployer {
           image,
           port,
           env,
-          domains: hosts.map((h) => h.hostname),
           network,
           memoryMb: app.memoryMb,
           cpus: app.cpus,
@@ -307,7 +311,20 @@ export class Deployer {
         throw new DeployError("The app stopped right after it started. Check its logs above.");
       }
 
-      // 5. Switch over: remove older containers and mark older deployments as replaced.
+      // 5. Switch over: send visitors to the new container, then remove older ones and mark their
+      // deployments as replaced.
+      await db.update(deployments).set({ port }).where(eq(deployments.id, deploymentId));
+      const container = containerName(app.id, deploymentId);
+      try {
+        await this.options.domains?.moveTo(app.id, { container, port });
+      } catch (err) {
+        this.options.log.error({ err, deploymentId }, "the routes could not be written");
+        await runtime.remove(containerId).catch(() => undefined);
+        throw new DeployError("Visitors could not be sent to the new version, so it was removed.");
+      }
+      if (hosts.length > 0) {
+        await new Promise((done) => setTimeout(done, this.options.moveMs ?? 4000));
+      }
       await this.options.logs?.collect([{ id: app.id, kind: "app" }]);
       for (const container of await runtime.containers(app.id)) {
         if (container.id !== containerId && !containerId.startsWith(container.id)) {

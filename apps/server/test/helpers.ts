@@ -10,6 +10,8 @@ import { buildApp } from "../src/app";
 import { loadConfig } from "../src/config";
 import { DatabaseService } from "../src/databases";
 import { Deployer } from "../src/deployer";
+import type { Lookup } from "../src/dns";
+import { DomainService } from "../src/domains";
 import { GitService } from "../src/git";
 import { Certificates } from "../src/certificates";
 import { LogStore } from "../src/log-store";
@@ -25,6 +27,9 @@ export interface TestContext {
   deployer: Deployer;
   databases: DatabaseService;
   monitor: Monitor;
+  domains: DomainService;
+  /** What DNS says about a domain. Without an entry it points to 203.0.113.10. */
+  dns: Map<string, Lookup | null>;
   /** Add a part of an app's address (its short id) to make its uptime checks fail. */
   down: Set<string>;
   /** Messages the monitor sent to the alert webhook. */
@@ -51,6 +56,7 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
     NOCAP_VERSION: "test",
     NOCAP_SECRET: "test-secret-that-is-at-least-32-characters",
     DATA_DIR: dataDir,
+    ROUTES_DIR: join(dataDir, "routes"),
     ...env,
   });
   const runtime = new FakeRuntime();
@@ -59,11 +65,6 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
   const quiet = { info: () => {}, error: () => {} };
   const logs = new LogStore(runtime, config);
   const databases = new DatabaseService({ db, config, runtime, logs, log: quiet });
-  const deployer = new Deployer({
-    ...{ db, config, runtime, git, databases, logs },
-    log: quiet,
-    settleMs: 0,
-  });
   // Apps answer unless a test says otherwise; alerts are collected instead of sent.
   const down = new Set<string>();
   const alerts: Array<Record<string, unknown>> = [];
@@ -73,6 +74,20 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
       ? { validTo: null, error: "No valid certificate yet" }
       : { validTo: new Date(Date.now() + 41.5 * 86_400_000), error: null },
   );
+  const dns: TestContext["dns"] = new Map();
+  const domains = new DomainService({
+    ...{ db, config, certificates, log: quiet },
+    dns: async (hostname) => {
+      const known = dns.get(hostname);
+      return known === undefined ? { v4: ["203.0.113.10"], v6: [] } : known;
+    },
+  });
+  const deployer = new Deployer({
+    ...{ db, config, runtime, git, databases, logs, domains },
+    log: quiet,
+    settleMs: 0,
+    moveMs: 0,
+  });
   const server = { memory: 0.4, disk: 0.3 };
   const monitor = new Monitor({
     db,
@@ -109,6 +124,7 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
     monitor,
     logs,
     certificates,
+    domains,
   });
   await app.ready();
 
@@ -120,6 +136,8 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
     deployer,
     databases,
     monitor,
+    domains,
+    dns,
     down,
     alerts,
     sentTo,

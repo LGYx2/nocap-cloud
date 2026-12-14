@@ -1,9 +1,10 @@
-import { countDistinct, desc, eq, getTableColumns } from "drizzle-orm";
+import { and, countDistinct, desc, eq, getTableColumns } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   applications,
   databaseLinks,
   databases,
+  domains,
   envVars,
   projects,
   sharedVars,
@@ -28,6 +29,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type ProjectRow = typeof projects.$inferSelect & {
   applicationCount: number;
   databaseCount: number;
+  waitingDomains: number;
 };
 
 function toProject(row: ProjectRow): Project {
@@ -37,6 +39,7 @@ function toProject(row: ProjectRow): Project {
     description: row.description,
     applicationCount: row.applicationCount,
     databaseCount: row.databaseCount,
+    waitingDomains: row.waitingDomains,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -49,10 +52,15 @@ function selectProjects(db: Database) {
       ...getTableColumns(projects),
       applicationCount: countDistinct(applications.id),
       databaseCount: countDistinct(databases.id),
+      waitingDomains: countDistinct(domains.id),
     })
     .from(projects)
     .leftJoin(applications, eq(applications.projectId, projects.id))
     .leftJoin(databases, eq(databases.projectId, projects.id))
+    .leftJoin(
+      domains,
+      and(eq(domains.applicationId, applications.id), eq(domains.pointsHere, false)),
+    )
     .groupBy(projects.id)
     .orderBy(desc(projects.createdAt));
 }
@@ -263,6 +271,7 @@ export async function projectRoutes(app: FastifyInstance, ctx: AppContext): Prom
       for (const { id } of dbs) await service.destroy(id).catch(() => undefined);
       await runtime.removeNetwork(projectNetwork(current.id)).catch(() => undefined);
       await db.delete(projects).where(eq(projects.id, current.id));
+      await ctx.domains.write();
       for (const { id } of [...apps, ...dbs]) await ctx.logs.forget(id);
       await audit(
         db,

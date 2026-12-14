@@ -38,7 +38,8 @@ RUN apk add --no-cache git docker-cli docker-cli-buildx \
  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
       /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
  && mkdir -p /app/data /run/nocap-guard/panel /run/nocap-guard/proxy \
- && chown -R 1000:1000 /app/data /run/nocap-guard
+      /run/nocap-routes \
+ && chown -R 1000:1000 /app/data /run/nocap-guard /run/nocap-routes
 WORKDIR /app
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /out/node_modules ./node_modules

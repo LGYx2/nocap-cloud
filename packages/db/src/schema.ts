@@ -242,6 +242,8 @@ export const deployments = pgTable(
     commitSha: text("commit_sha"),
     commitMessage: text("commit_message"),
     imageTag: text("image_tag"),
+    /** The port its container listens on. The app's own port may change before the next one. */
+    port: integer("port"),
     status: deploymentStatusEnum("status").notNull().default("queued"),
     /** What started it: "manual", "redeploy" or, later, "push". */
     trigger: text("trigger").notNull().default("manual"),
@@ -264,6 +266,16 @@ export const domains = pgTable(
       .references(() => applications.id, { onDelete: "cascade" }),
     hostname: text("hostname").notNull(),
     https: boolean("https").notNull().default(true),
+    /** Sends visitors on to this other domain of the app instead of opening it. */
+    redirectTo: text("redirect_to"),
+    /** What the last look at its DNS and certificate found. */
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    pointsHere: boolean("points_here").notNull().default(false),
+    pointsTo: text("points_to"),
+    ipv6: text("ipv6"),
+    hasCertificate: boolean("has_certificate").notNull().default(false),
+    /** When it first pointed here. Before that, asking for a certificate would only fail. */
+    pointedAt: timestamp("pointed_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("domains_hostname_unique").on(sql`lower(${t.hostname})`)],

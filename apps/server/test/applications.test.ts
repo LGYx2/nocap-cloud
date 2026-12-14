@@ -2,7 +2,6 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { envVars, sessions, sharedVars } from "@nocap/db";
 import type { Application, Deployment } from "@nocap/shared";
-import { traefikLabels } from "../src/runtime";
 import { admin, confirm, createTestApp, sessionCookie, type TestContext } from "./helpers";
 
 let t: TestContext;
@@ -132,7 +131,6 @@ describe("deployments", () => {
     expect(t.runtime.calls[0]).toBe("clone https://github.com/acme/storefront.git main");
     const run = t.runtime.runs[0];
     expect(run?.env).toEqual({ DATABASE_URL: "postgres://x" });
-    expect(run?.domains).toEqual(["shop.example.com"]);
 
     const current = (await call("GET", `/api/applications/${app.id}`)).json().application;
     expect(current.status).toBe("running");
@@ -408,23 +406,6 @@ describe("domains", () => {
     const list = (await call("GET", `/api/applications/${app.id}/domains`)).json();
     expect(list.domains).toHaveLength(1);
     expect((await call("DELETE", `/api/domains/${added.json().domain.id}`)).statusCode).toBe(204);
-  });
-
-  it("builds Traefik labels with HTTPS for every domain", () => {
-    const labels = traefikLabels({
-      appId: "11111111-2222-4333-8444-555555555555",
-      deploymentId: "x",
-      image: "i",
-      port: 8080,
-      env: {},
-      domains: ["a.example.com", "b.example.com"],
-      network: "nocapcloud",
-    });
-    expect(labels["traefik.http.routers.nocap-11111111.rule"]).toBe(
-      "Host(`a.example.com`) || Host(`b.example.com`)",
-    );
-    expect(labels["traefik.http.routers.nocap-11111111.tls.certresolver"]).toBe("letsencrypt");
-    expect(labels["traefik.http.services.nocap-11111111.loadbalancer.server.port"]).toBe("8080");
   });
 });
 

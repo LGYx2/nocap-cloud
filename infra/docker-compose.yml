@@ -15,6 +15,8 @@ services:
       NOCAP_SETUP_CODE: ${NOCAP_SETUP_CODE:-}
       # Deploying apps means talking to Docker. The guard refuses everything Nocap does not need.
       DOCKER_HOST: unix:///run/nocap-guard/panel/docker.sock
+      # The panel writes here which container answers each domain. Traefik only reads it.
+      ROUTES_DIR: /run/nocap-routes
       # The panel joins every project's network to check the apps. Apps must not reach it there.
       OWN_NETWORK_ONLY: "true"
       # How the panel is reached. Change it with the "nocap" command on the server.
@@ -27,6 +29,7 @@ services:
     volumes:
       - guard-panel:/run/nocap-guard/panel
       - nocap-data:/app/data
+      - routes:/run/nocap-routes
     ports:
       # Never open to the internet: only this server (and SSH tunnels) and the VPN.
       - "127.0.0.1:3000:3000"
@@ -103,6 +106,8 @@ services:
       - --providers.docker.endpoint=unix:///run/nocap-guard/proxy/docker.sock
       - --providers.docker.exposedbydefault=false
       - --providers.docker.network=nocapcloud
+      - --providers.file.directory=/run/nocap-routes
+      - --providers.file.watch=true
       - --entrypoints.web.address=:80
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
@@ -135,6 +140,7 @@ services:
       - "443:443"
     volumes:
       - guard-proxy:/run/nocap-guard/proxy
+      - routes:/run/nocap-routes:ro
       - traefik-certs:/letsencrypt
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]
@@ -153,4 +159,5 @@ volumes:
   traefik-certs:
   nocap-data:
   guard-panel:
+  routes:
   guard-proxy:

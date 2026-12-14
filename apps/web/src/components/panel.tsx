@@ -65,12 +65,21 @@ async function copyText(text: string): Promise<void> {
 }
 
 /** A copy button that confirms for a moment after copying. */
-export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
+export function CopyButton({
+  value,
+  label = "Copy",
+  className,
+}: {
+  value: string;
+  label?: string;
+  className?: string;
+}) {
   const [copied, setCopied] = useState(false);
   return (
     <Button
       type="button"
       variant="outline"
+      className={className}
       onClick={() => {
         void copyText(value).then(() => {
           setCopied(true);

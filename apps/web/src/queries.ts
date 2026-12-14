@@ -127,6 +127,9 @@ export const domainsQuery = (id: string) =>
     queryKey: ["application", id, "domains"],
     queryFn: async () =>
       (await api<{ domains: Domain[] }>(`/api/applications/${id}/domains`)).domains,
+    // The server looks at a new domain once a minute.
+    refetchInterval: (query) =>
+      query.state.data?.some((d) => !d.pointsHere || !d.hasCertificate) ? 20_000 : false,
   });
 
 export const envQuery = (id: string) =>

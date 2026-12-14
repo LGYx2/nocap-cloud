@@ -14,6 +14,7 @@ import {
   databaseInputSchema,
   databaseLinkSchema,
   domainInputSchema,
+  domainUpdateSchema,
   envVarsSchema,
   passwordChangeSchema,
   type ActivityEntry,
@@ -53,7 +54,7 @@ import {
   isPublicVariable,
 } from "@nocap/shared/constants";
 
-const STORAGE_KEY = "nocap-demo-v11";
+const STORAGE_KEY = "nocap-demo-v12";
 
 const DEMO_GITHUB: GitProvider = {
   id: "9a000000-0000-4000-8000-000000000001",
@@ -89,7 +90,7 @@ export const DEMO_USER: PublicUser = {
   email: "demo@nocap.cloud",
 };
 
-type DemoProject = Omit<Project, "applicationCount" | "databaseCount">;
+type DemoProject = Omit<Project, "applicationCount" | "databaseCount" | "waitingDomains">;
 type DemoDatabase = Omit<ManagedDatabase, "projectName" | "links" | "host" | "port"> & {
   password: string;
 };
@@ -292,8 +293,24 @@ export function seedState(now = Date.now()): DemoState {
     applicationId,
     hostname,
     https: true,
+    redirectTo: null,
+    checkedAt: hoursAgo(0.5, now),
+    pointsHere: true,
+    pointsTo: null,
+    ipv6: null,
+    hasCertificate: true,
     createdAt: hoursAgo(20 - i, now),
   }));
+  // Two that are still on their way: one leaves another host, one has no record yet.
+  const onTheWay = domains.slice(0, 2).map((live, i): Domain => ({
+    ...live,
+    id: `f2000000-0000-4000-8000-00000000001${i}`,
+    hostname: i === 0 ? "gateway.meridian.dev" : "staff.meridian.dev",
+    ...{ pointsHere: false, hasCertificate: false, pointsTo: i === 0 ? "198.51.100.7" : null },
+    checkedAt: hoursAgo(0.03, now),
+    createdAt: hoursAgo(1, now),
+  }));
+  domains.push(...onTheWay);
 
   const deployments: DemoDeployment[] = [];
   let n = 1;
@@ -809,6 +826,11 @@ function toProject(state: DemoState, project: DemoProject): Project {
     ...project,
     applicationCount: state.apps.filter((a) => a.projectId === project.id).length,
     databaseCount: state.databases.filter((d) => d.projectId === project.id).length,
+    waitingDomains: state.domains.filter(
+      (d) =>
+        !d.pointsHere &&
+        state.apps.some((a) => a.id === d.applicationId && a.projectId === project.id),
+    ).length,
   };
 }
 
@@ -1842,20 +1864,22 @@ export function handle(
     if (sub === "domains" && method === "POST") {
       const input = parse(domainInputSchema, body);
       if (isResponse(input)) return input;
-      if (state.domains.some((d) => d.hostname === input.hostname)) {
+      const names = [input.hostname];
+      if (input.www && !input.hostname.startsWith("www.")) names.push(`www.${input.hostname}`);
+      if (state.domains.some((d) => names.includes(d.hostname))) {
         return fail(400, "Check the highlighted fields", {
           hostname: "This domain is already used by an app",
         });
       }
-      const domain: Domain = {
-        id: newId(),
-        applicationId: app.id,
-        hostname: input.hostname,
-        https: true,
-        createdAt: new Date(now).toISOString(),
-      };
-      state.domains.push(domain);
-      return ok({ domain }, 201);
+      const at = new Date(now).toISOString();
+      const added = names.map((hostname, i): Domain => ({
+        ...{ id: newId(), applicationId: app.id, hostname, https: true },
+        redirectTo: i > 0 ? input.hostname : null,
+        ...{ checkedAt: at, pointsHere: false, pointsTo: null, ipv6: null, hasCertificate: false },
+        createdAt: at,
+      }));
+      state.domains.push(...added);
+      return ok({ domain: added[0] }, 201);
     }
 
     if (sub === "env" && method === "GET") {
@@ -1883,11 +1907,31 @@ export function handle(
     }
   }
 
-  m = /^\/api\/domains\/([^/]+)$/.exec(path);
-  if (m && method === "DELETE") {
-    const before = state.domains.length;
-    state.domains = state.domains.filter((d) => d.id !== m?.[1]);
-    return state.domains.length < before ? ok(undefined, 204) : fail(404, "Domain not found");
+  m = /^\/api\/domains\/([^/]+)(\/check)?$/.exec(path);
+  if (m) {
+    const domain = state.domains.find((d) => d.id === m?.[1]);
+    if (!domain) return fail(404, "Domain not found");
+    if (m[2]) {
+      // In the demo the record is always right by the time someone checks.
+      Object.assign(domain, {
+        ...{ pointsHere: true, pointsTo: null, hasCertificate: true },
+        checkedAt: new Date(now).toISOString(),
+      });
+      return ok({ domain });
+    }
+    if (method === "PATCH") {
+      const input = parse(domainUpdateSchema, body);
+      if (isResponse(input)) return input;
+      domain.redirectTo = input.redirectTo;
+      return ok({ domain });
+    }
+    if (method === "DELETE") {
+      state.domains = state.domains.filter((d) => d !== domain);
+      for (const other of state.domains) {
+        if (other.redirectTo === domain.hostname) other.redirectTo = null;
+      }
+      return ok(undefined, 204);
+    }
   }
 
   // ---- deployments

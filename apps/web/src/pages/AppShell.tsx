@@ -180,6 +180,10 @@ export function AppShell() {
           icon: item.icon,
           link: projectLink(project.id, item.section),
           active: projectSection(path) === item.section,
+          note:
+            item.section === "domains" && project.waitingDomains > 0
+              ? `${project.waitingDomains} waiting`
+              : null,
         }))
     : main.map((item) => ({
         key: item.link.to as string,
@@ -188,6 +192,7 @@ export function AppShell() {
         icon: item.icon as IconType,
         link: item.link,
         active: mainSection(path) === item.link.to,
+        note: null,
       }));
   const tabs = items.filter((item) => item.short);
   const navLabel = project ? "Project" : "Main";
@@ -219,7 +224,7 @@ export function AppShell() {
           className={cn("flex flex-col", project && "border-t pt-2.5")}
           aria-busy={project === "loading"}
         >
-          {items.map(({ key, label, icon: Icon, link, active }) => (
+          {items.map(({ key, label, icon: Icon, link, active, note }) => (
             <Link
               key={key}
               {...link}
@@ -229,6 +234,11 @@ export function AppShell() {
             >
               <Icon />
               {label}
+              {note ? (
+                <span className="ml-auto text-[13px] font-normal text-amber-800 dark:text-amber-300">
+                  {note}
+                </span>
+              ) : null}
             </Link>
           ))}
         </nav>

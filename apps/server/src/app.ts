@@ -19,6 +19,7 @@ import { Certificates } from "./certificates";
 import type { Config } from "./config";
 import { DatabaseService } from "./databases";
 import { Deployer } from "./deployer";
+import { DomainService } from "./domains";
 import { GitService } from "./git";
 import { ConfirmError } from "./http";
 import { LogStore } from "./log-store";
@@ -46,6 +47,7 @@ declare module "fastify" {
     deployer: Deployer;
     databases: DatabaseService;
     monitor: Monitor;
+    domains: DomainService;
   }
 }
 
@@ -59,6 +61,7 @@ export interface AppContext {
   monitor: Monitor;
   logs: LogStore;
   certificates: Certificates;
+  domains: DomainService;
   passkeys: PasskeyService;
   access: AccessList;
 }
@@ -74,6 +77,7 @@ export interface AppOptions {
   monitor?: Monitor;
   logs?: LogStore;
   certificates?: Certificates;
+  domains?: DomainService;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -122,8 +126,11 @@ export async function buildApp(
   const logs = options.logs ?? new LogStore(runtime, config);
   const databases =
     options.databases ?? new DatabaseService({ db, config, runtime, logs, log: app.log });
+  const certificates = options.certificates ?? new Certificates();
+  const domains = options.domains ?? new DomainService({ db, config, certificates, log: app.log });
   const deployer =
-    options.deployer ?? new Deployer({ db, config, runtime, git, databases, logs, log: app.log });
+    options.deployer ??
+    new Deployer({ db, config, runtime, git, databases, logs, domains, log: app.log });
   // Created here, started in index.ts: tests run its rounds by hand.
   const monitor = options.monitor ?? new Monitor({ db, config, runtime, logs, log: app.log });
   setUpAudit(db, config.NOCAP_SECRET);
@@ -138,14 +145,19 @@ export async function buildApp(
     databases,
     monitor,
     logs,
-    certificates: options.certificates ?? new Certificates(),
+    certificates,
+    domains,
     passkeys,
     access,
   };
   app.decorate("deployer", deployer);
   app.decorate("databases", databases);
   app.decorate("monitor", monitor);
-  app.addHook("onClose", async () => monitor.stop());
+  app.decorate("domains", domains);
+  app.addHook("onClose", async () => {
+    monitor.stop();
+    domains.stop();
+  });
 
   app.decorateRequest("user", null);
   app.decorateRequest("session", null);

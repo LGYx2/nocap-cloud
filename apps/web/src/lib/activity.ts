@@ -43,6 +43,7 @@ const TEXT: Record<string, string> = {
   "deployment.created": "Deployed *",
   "deployment.went_back": "Went back to an older version of *",
   "domain.created": "Added the domain *",
+  "domain.updated": "Changed the domain *",
   "domain.deleted": "Removed the domain *",
   "env.viewed": "Showed the variable values of *",
   "env.updated": "Changed the variables of *",

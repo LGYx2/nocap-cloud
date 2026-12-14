@@ -77,6 +77,11 @@ All notable changes to this project are documented here. The format follows
 - Go back to a version of an app that was live before, from its Deployments tab. It takes seconds:
   nothing is built, and the variables and the database stay as they are.
 - Containers keep at most 60 MB of log each, so an app that writes a lot cannot fill the disk.
+- Each domain says if it already points to the server, shows the DNS record to create, and when its
+  HTTPS works. Adding, changing or removing a domain applies within seconds, without a new deploy.
+  Apps deployed before this version keep their old routes until their next deploy.
+- A domain can redirect to another one of the same app, and `www` is added with one click.
+- Visitors move to a new version only once it is up, and the old one stays until they have moved.
 
 ### Security
 

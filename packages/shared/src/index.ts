@@ -63,6 +63,8 @@ export interface Project {
   description: string | null;
   applicationCount: number;
   databaseCount: number;
+  /** Domains that do not point to this server yet. */
+  waitingDomains: number;
   createdAt: string;
   updatedAt: string;
 }

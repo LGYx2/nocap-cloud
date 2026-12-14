@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, linkOptions, useNavigate, useRouterState } from "@tanstack/react-router";
+import type { Project } from "@nocap/shared";
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { monitoringPage, projectSection, type ProjectSection } from "../lib/project-nav";
 import { applicationQuery, databaseQuery, incidentQuery, projectsQuery } from "../queries";
@@ -23,7 +24,8 @@ export const usePath = () => useRouterState({ select: (s) => s.location.pathname
  * The project the open page belongs to. An app or a database page knows it only once it has
  * loaded, and says "loading" until then.
  */
-export function useCurrentProject(): { id: string; name: string } | "loading" | null {
+export function useCurrentProject():
+  Pick<Project, "id" | "name" | "waitingDomains"> | "loading" | null {
   const projectId = useAddress("params", "projectId");
   const appId = useAddress("params", "appId");
   const databaseId = useAddress("params", "databaseId");
@@ -47,9 +49,7 @@ export function useCurrentProject(): { id: string; name: string } | "loading" | 
       ? "loading"
       : null;
   }
-  const name = projects?.find((p) => p.id === id)?.name;
-  if (name === undefined) return isPending ? "loading" : null;
-  return { id, name };
+  return projects?.find((p) => p.id === id) ?? (isPending ? "loading" : null);
 }
 
 /** The address of a page inside a project. */

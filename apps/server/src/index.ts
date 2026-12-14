@@ -38,6 +38,7 @@ if (process.argv[2] === "reset-access") {
 const app = await buildApp({ db, config }, logger);
 await app.deployer.recover();
 await app.databases.recover();
+await app.domains.start();
 // One reading a minute; the first one right away so the charts are not empty.
 app.monitor.start();
 void app.monitor.tick();

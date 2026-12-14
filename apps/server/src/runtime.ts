@@ -16,7 +16,6 @@ export interface RunOptions {
   image: string;
   port: number;
   env: Record<string, string>;
-  domains: string[];
   network: string;
   memoryMb?: number | null;
   cpus?: number | null;
@@ -191,20 +190,9 @@ export const projectNetwork = (projectId: string) => PROJECT_PREFIX + short(proj
 /** The panel checks that apps answer, and Traefik sends visitors to them. */
 const STACK_CONTAINERS = ["nocap", "nocap-traefik"];
 
-/** Docker labels that make Traefik route the app's domains to it, with Let's Encrypt HTTPS. */
-export function traefikLabels(options: RunOptions): Record<string, string> {
-  if (options.domains.length === 0) return {};
-  const router = `nocap-${short(options.appId)}`;
-  const rule = options.domains.map((domain) => `Host(\`${domain}\`)`).join(" || ");
-  return {
-    "traefik.enable": "true",
-    "traefik.docker.network": options.network,
-    [`traefik.http.routers.${router}.rule`]: rule,
-    [`traefik.http.routers.${router}.entrypoints`]: "websecure",
-    [`traefik.http.routers.${router}.tls.certresolver`]: "letsencrypt",
-    [`traefik.http.services.${router}.loadbalancer.server.port`]: String(options.port),
-  };
-}
+/** Traefik finds a version of an app by this name. */
+export const containerName = (appId: string, deploymentId: string) =>
+  `nocap-${short(appId)}-${short(deploymentId)}`;
 
 /** Finds a program on PATH once, so the environment we pass to `docker run` cannot change it. */
 function findBinary(name: string): string {
@@ -380,13 +368,12 @@ export class DockerCliRuntime implements Runtime {
     const labels = {
       "nocap.app": options.appId,
       "nocap.deployment": options.deploymentId,
-      ...traefikLabels(options),
     };
     const args = [
       "run",
       "--detach",
       "--name",
-      `nocap-${short(options.appId)}-${short(options.deploymentId)}`,
+      containerName(options.appId, options.deploymentId),
       "--network",
       options.network,
       "--network-alias",
