@@ -9,6 +9,7 @@ import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { applications, deployments, domains, envVars, sharedVars, type Database } from "@nocap/db";
+import { isPublicVariable } from "@nocap/shared";
 import type { Config } from "./config";
 import { SecretBox } from "./crypto";
 import type { DatabaseService } from "./databases";
@@ -162,6 +163,23 @@ export class Deployer {
       log(`Deployment ${short(deploymentId)} of ${app.name}`);
 
       // 1. Get the image.
+      // A name set in the app wins over a shared one, and a linked database over both.
+      const vars = await this.environment(app.id);
+      const own = (where: "build" | "run") =>
+        Object.fromEntries(vars.filter((v) => v[where]).map((v) => [v.key, v.value]));
+      const shared = (await this.sharedEnvironment(app.projectId)).filter(
+        ({ key }) => !vars.some((v) => v.key === key),
+      );
+      const linked = (await this.options.databases?.linkedEnv(app.id)) ?? {};
+      const forBuild = {
+        ...Object.fromEntries(
+          shared
+            .filter(({ key }) => isPublicVariable(key) && !(key in linked))
+            .map((v) => [v.key, v.value]),
+        ),
+        ...own("build"),
+      };
+
       let image: string;
       const back = deployment.trigger === GO_BACK;
       if (back) {
@@ -208,16 +226,15 @@ export class Deployer {
 
         image = `nocap/${short(app.id)}:${short(deploymentId)}`;
         step(`Building ${app.dockerfilePath}`);
-        await runtime.build(workdir, app.dockerfilePath, image, log);
+        if (Object.keys(forBuild).length > 0) {
+          log(`Build variables: ${Object.keys(forBuild).join(", ")}`);
+        }
+        await runtime.build(workdir, app.dockerfilePath, image, log, forBuild);
       }
       await db.update(deployments).set({ imageTag: image }).where(eq(deployments.id, deploymentId));
 
-      // A name set in the app wins over a shared one, and a linked database over both.
-      const shared = await this.sharedEnvironment(app.projectId);
-      const own = await this.environment(app.id);
-      const linked = (await this.options.databases?.linkedEnv(app.id)) ?? {};
-      const env = { ...shared, ...own };
-      const used = Object.keys(shared).filter((key) => !(key in own) && !(key in linked));
+      const env = { ...Object.fromEntries(shared.map((v) => [v.key, v.value])), ...own("run") };
+      const used = shared.map((v) => v.key).filter((key) => !(key in linked));
       if (used.length > 0) log(`Shared variables: ${used.join(", ")}`);
       if (Object.keys(linked).length > 0) {
         log(`Linked databases: ${Object.keys(linked).join(", ")}`);
@@ -337,16 +354,21 @@ export class Deployer {
     }
   }
 
-  private async environment(applicationId: string): Promise<Record<string, string>> {
+  private async environment(applicationId: string) {
     return this.openAll(
       await this.options.db
-        .select({ key: envVars.key, valueEnc: envVars.valueEnc })
+        .select({
+          key: envVars.key,
+          valueEnc: envVars.valueEnc,
+          build: envVars.build,
+          run: envVars.run,
+        })
         .from(envVars)
         .where(eq(envVars.applicationId, applicationId)),
     );
   }
 
-  private async sharedEnvironment(projectId: string): Promise<Record<string, string>> {
+  private async sharedEnvironment(projectId: string) {
     return this.openAll(
       await this.options.db
         .select({ key: sharedVars.key, valueEnc: sharedVars.valueEnc })
@@ -355,12 +377,13 @@ export class Deployer {
     );
   }
 
-  private openAll(rows: Array<{ key: string; valueEnc: string }>): Record<string, string> {
+  /** The same rows with their values, opened with the master key. */
+  private openAll<T extends { valueEnc: string }>(rows: T[]): Array<T & { value: string }> {
     const { config } = this.options;
-    if (rows.length === 0) return {};
+    if (rows.length === 0) return [];
     if (!config.NOCAP_SECRET) throw new DeployError("NOCAP_SECRET is not set on the server.");
     const box = new SecretBox(config.NOCAP_SECRET);
-    return Object.fromEntries(rows.map((row) => [row.key, box.open(row.valueEnc)]));
+    return rows.map((row) => ({ ...row, value: box.open(row.valueEnc) }));
   }
 }
 

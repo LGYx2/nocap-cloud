@@ -17,7 +17,9 @@ import {
   canGoBack,
   domainInputSchema,
   envVarsSchema,
+  isPublicVariable,
   type AppAction,
+  type AppVar,
   type DeploymentLog,
   type Domain,
   type LinkedVariable,
@@ -408,7 +410,7 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
   app.get<IdParams>("/api/applications/:id/env", { preHandler: requireAuth }, async (request) => {
     const current = await findApplication(db, request.params.id);
     const rows = await db
-      .select({ key: envVars.key })
+      .select({ key: envVars.key, build: envVars.build, run: envVars.run })
       .from(envVars)
       .where(eq(envVars.applicationId, current.id))
       .orderBy(envVars.key);
@@ -418,7 +420,7 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       .where(eq(sharedVars.projectId, current.projectId))
       .orderBy(sharedVars.key);
     return {
-      vars: rows.map((row) => ({ key: row.key, value: null })),
+      vars: rows.map((row): AppVar => ({ ...row, value: null })),
       linked: await linkedVariables(current.id),
       shared: shared.map((row) => row.key),
     };
@@ -455,23 +457,40 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
           error: `${clash.key} comes from a linked database. Unlink it first or use another name.`,
         });
       }
+      const vars = input.vars.map((v) => ({
+        ...v,
+        // Where it is available does not matter for an image that is built somewhere else.
+        build: current.source === "git" && (v.build ?? isPublicVariable(v.key)),
+        run: current.source !== "git" || (v.run ?? true),
+      }));
+      const nowhere = vars.find((v) => !v.build && !v.run);
+      if (nowhere) {
+        throw new HttpError(400, `Choose Build, Running app or both for ${nowhere.key}.`);
+      }
       await recent(request);
       const box = secretBox(config.NOCAP_SECRET);
       await db.transaction(async (tx) => {
         const saved = await tx.select().from(envVars).where(eq(envVars.applicationId, current.id));
-        const values = sealVariables(input.vars, saved, box);
+        const values = sealVariables(vars, saved, box);
         await tx.delete(envVars).where(eq(envVars.applicationId, current.id));
         if (values.length > 0) {
-          await tx
-            .insert(envVars)
-            .values(values.map((value) => ({ ...value, applicationId: current.id })));
+          await tx.insert(envVars).values(
+            values.map((value, i) => ({
+              ...value,
+              applicationId: current.id,
+              build: vars[i]?.build,
+              run: vars[i]?.run,
+            })),
+          );
         }
       });
       await record(request, "env.updated", current.id, {
         name: current.name,
         keys: input.vars.map((v) => v.key),
       });
-      return { vars: input.vars.map((v) => ({ key: v.key, value: null })) };
+      return {
+        vars: vars.map(({ key, build, run }): AppVar => ({ key, value: null, build, run })),
+      };
     },
   );
 }

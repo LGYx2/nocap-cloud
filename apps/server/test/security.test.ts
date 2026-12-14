@@ -336,7 +336,9 @@ describe("confirming it is you", () => {
     await send("PUT", env, { vars: [{ key: "API_KEY", value: "s3cret" }] });
 
     await t.db.update(sessions).set({ confirmedAt: new Date(Date.now() - 6 * 60_000) });
-    expect((await send("GET", env)).json().vars).toEqual([{ key: "API_KEY", value: null }]);
+    expect((await send("GET", env)).json().vars).toEqual([
+      { key: "API_KEY", value: null, build: false, run: true },
+    ]);
     expect((await send("POST", `${env}/reveal`)).json()).toMatchObject({ confirm: true });
     expect((await send("GET", `/api/applications/${id}/deploy-token`)).statusCode).toBe(403);
 

@@ -30,15 +30,15 @@ export function Panel({
       )}
     >
       <div className="p-5">
-        {actions ? (
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-            <h3 className="text-sm font-semibold">{title}</h3>
-            <div className="flex flex-wrap gap-2">{actions}</div>
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+          <div className="min-w-0 flex-[1_1_14rem]">
+            <h3 className={cn("text-sm font-semibold", danger && "text-destructive")}>{title}</h3>
+            {description ? (
+              <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+            ) : null}
           </div>
-        ) : (
-          <h3 className={cn("text-sm font-semibold", danger && "text-destructive")}>{title}</h3>
-        )}
-        {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
+          {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+        </div>
         <div className="mt-4">{children}</div>
       </div>
       {footer ? (

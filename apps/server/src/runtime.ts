@@ -66,7 +66,14 @@ export interface Runtime {
     dir: string,
     log: LogLine,
   ): Promise<{ sha: string; message: string }>;
-  build(dir: string, dockerfile: string, tag: string, log: LogLine): Promise<void>;
+  /** `args` are the build arguments: variables the Dockerfile reads with ARG. */
+  build(
+    dir: string,
+    dockerfile: string,
+    tag: string,
+    log: LogLine,
+    args?: Record<string, string>,
+  ): Promise<void>;
   pull(image: string, log: LogLine): Promise<void>;
   /** Starts a container for the app and returns its id. */
   run(options: RunOptions, log: LogLine): Promise<string>;
@@ -163,12 +170,12 @@ export const short = (id: string) => id.replaceAll("-", "").slice(0, 8);
 const READ_BY_DOCKER = /^(DOCKER_|BUILDX_|BUILDKIT_)|^(PATH|HOME|SYSTEMROOT)$/i;
 
 /**
- * `--env NAME` with no value copies NAME from the environment of the docker command, so values
+ * `--env NAME` (or `--build-arg NAME`) with no value copies NAME from the environment of the docker command, so values
  * never appear in the process list or in a file on disk.
  */
-export const envFlags = (env: Record<string, string>) =>
+export const envFlags = (env: Record<string, string>, flag = "--env") =>
   Object.entries(env).flatMap(([name, value]) => [
-    "--env",
+    flag,
     READ_BY_DOCKER.test(name) ? `${name}=${value}` : name,
   ]);
 export const forContainer = (env: Record<string, string>) =>
@@ -340,7 +347,13 @@ export class DockerCliRuntime implements Runtime {
     return { sha, message };
   }
 
-  async build(dir: string, dockerfile: string, tag: string, log: LogLine) {
+  async build(
+    dir: string,
+    dockerfile: string,
+    tag: string,
+    log: LogLine,
+    args: Record<string, string> = {},
+  ) {
     // A repository can hold a link to a file outside it, and a failed build prints the Dockerfile.
     const [root, file] = await Promise.all([
       realpath(dir),
@@ -351,10 +364,12 @@ export class DockerCliRuntime implements Runtime {
     if (!file.startsWith(root + sep)) {
       throw new CommandError(`${dockerfile} points outside the repository`, "");
     }
-    await exec(this.docker, ["build", "--progress", "plain", "-f", file, "-t", tag, root], {
-      log,
-      env: dockerEnv({ DOCKER_BUILDKIT: "1" }),
-    });
+    const flags = envFlags(args, "--build-arg");
+    await exec(
+      this.docker,
+      ["build", "--progress", "plain", ...flags, "-f", file, "-t", tag, root],
+      { log, env: dockerEnv({ ...forContainer(args), DOCKER_BUILDKIT: "1" }) },
+    );
   }
 
   async pull(image: string, log: LogLine) {

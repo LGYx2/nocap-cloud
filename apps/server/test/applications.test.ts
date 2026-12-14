@@ -232,6 +232,51 @@ describe("deployments", () => {
     expect(env.shared).toEqual(["API_URL"]);
   });
 
+  it("gives variables to the build, the running app or both", async () => {
+    const app = await createGitApp();
+    const url = `/api/applications/${app.id}/env`;
+    const save = (vars: object[]) => call("PUT", url, { vars });
+    await confirm(t);
+    const saved = await save([
+      { key: "NEXT_PUBLIC_SITE", value: "acme" },
+      { key: "NPM_TOKEN", value: "npm-secret", build: true, run: false },
+      { key: "SMTP", value: "smtp-secret" },
+    ]);
+    expect(saved.json().vars).toEqual([
+      { key: "NEXT_PUBLIC_SITE", value: null, build: true, run: true },
+      { key: "NPM_TOKEN", value: null, build: true, run: false },
+      { key: "SMTP", value: null, build: false, run: true },
+    ]);
+    expect((await call("GET", url)).json().vars).toEqual(saved.json().vars);
+    await call("PUT", `/api/projects/${projectId}/variables`, {
+      vars: [
+        { key: "VITE_API", value: "shared" },
+        { key: "SUPPORT", value: "help" },
+        { key: "NPM_TOKEN", value: "other" },
+      ],
+    });
+
+    const deployment = await deploy(app.id);
+    expect(t.runtime.buildArgs.at(-1)).toEqual({
+      VITE_API: "shared",
+      NEXT_PUBLIC_SITE: "acme",
+      NPM_TOKEN: "npm-secret",
+    });
+    expect(t.runtime.runs.at(-1)?.env).toMatchObject({
+      VITE_API: "shared",
+      SUPPORT: "help",
+      NEXT_PUBLIC_SITE: "acme",
+      SMTP: "smtp-secret",
+    });
+    expect(t.runtime.runs.at(-1)?.env).not.toHaveProperty("NPM_TOKEN");
+    const log = (await call("GET", `/api/deployments/${deployment.id}/logs`)).json().text;
+    expect(log).toContain("Build variables: VITE_API, NEXT_PUBLIC_SITE, NPM_TOKEN");
+    expect(log).not.toContain("npm-secret");
+
+    const nowhere = await save([{ key: "A", value: "1", build: false, run: false }]);
+    expect(nowhere.statusCode).toBe(400);
+  });
+
   it("does not go back to a failed version or to an image that is gone", async () => {
     const app = await createGitApp();
     const first = await deploy(app.id);

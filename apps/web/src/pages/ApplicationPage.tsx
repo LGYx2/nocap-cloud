@@ -30,7 +30,8 @@ import {
   refreshApps,
 } from "../queries";
 import { Page } from "./AppShell";
-import { DomainsTab, EnvironmentTab, SettingsTab } from "./ApplicationTabs";
+import { DomainsTab, SettingsTab } from "./ApplicationTabs";
+import { EnvironmentTab } from "./EnvironmentTab";
 import { DeploymentRow } from "../components/deployment-row";
 
 import { APP_TABS, type AppTab } from "./app-tabs";
@@ -220,7 +221,7 @@ export function ApplicationPage() {
             ) : tab === "domains" ? (
               <DomainsTab app={app} />
             ) : tab === "environment" ? (
-              <EnvironmentTab app={app} />
+              <EnvironmentTab app={app} onDeploy={() => deploy.mutate()} />
             ) : (
               <SettingsTab app={app} />
             )}

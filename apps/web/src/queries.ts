@@ -7,7 +7,7 @@ import type {
   DatabaseConnection,
   Deployment,
   Domain,
-  EnvVar,
+  AppVar,
   LinkedVariable,
   SharedVar,
   ManagedDatabase,
@@ -133,7 +133,7 @@ export const envQuery = (id: string) =>
   queryOptions({
     queryKey: ["application", id, "env"],
     queryFn: () =>
-      api<{ vars: EnvVar[]; linked: LinkedVariable[]; shared: string[] }>(
+      api<{ vars: AppVar[]; linked: LinkedVariable[]; shared: string[] }>(
         `/api/applications/${id}/env`,
       ),
   });

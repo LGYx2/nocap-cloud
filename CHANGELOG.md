@@ -68,6 +68,10 @@ All notable changes to this project are documented here. The format follows
   most visited pages and where visitors come from. Counted from the server's own log, without
   cookies or a script in your site, and visitor addresses are not stored. Alert rules can watch
   errors and slow answers.
+- Choose for each variable if the build gets it, the running app or both. Names starting with
+  `NEXT_PUBLIC_`, `VITE_` and the like go to the build on their own, as build arguments.
+- Import a .env file into an app, by pasting it, dropping it or choosing it. The panel shows what is
+  new, what it replaces and what it skips before anything changes.
 - Shared variables: set a value once in a project and every app in it gets it on its next deploy. An
   app that sets the same name keeps its own value.
 - Go back to a version of an app that was live before, from its Deployments tab. It takes seconds:

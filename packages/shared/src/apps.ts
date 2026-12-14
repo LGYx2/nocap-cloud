@@ -203,6 +203,9 @@ export const envVarsSchema = z.object({
           .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, { error: "Letters, numbers and _ only" }),
         /** Left out, or null, keeps the value that is already saved. */
         value: z.string().max(ENV_VALUE_MAX, { error: "Value is too long" }).nullish(),
+        /** Where an app gets it. Left out: the running app, and the build for public names. */
+        build: z.boolean().optional(),
+        run: z.boolean().optional(),
       }),
     )
     .max(ENV_VARS_MAX, { error: `Up to ${ENV_VARS_MAX} variables` })
@@ -216,6 +219,14 @@ export interface EnvVar {
   key: string;
   /** Null until someone confirms it is them and asks to see the values. */
   value: string | null;
+}
+
+/** A variable of an app, and where it is available. */
+export interface AppVar extends EnvVar {
+  /** A build argument, while the image is built. */
+  build: boolean;
+  /** In the environment of the container. */
+  run: boolean;
 }
 
 /** A variable of a project, and the apps that get it: those without their own value for it. */

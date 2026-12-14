@@ -36,7 +36,17 @@ export class FakeRuntime implements Runtime {
     return { sha: "0123456789abcdef0123456789abcdef01234567", message: "Add health check" };
   }
 
-  async build(_dir: string, dockerfile: string, tag: string, log: LogLine) {
+  /** Build arguments of each build. */
+  readonly buildArgs: Array<Record<string, string>> = [];
+
+  async build(
+    _dir: string,
+    dockerfile: string,
+    tag: string,
+    log: LogLine,
+    args: Record<string, string> = {},
+  ) {
+    this.buildArgs.push(args);
     this.calls.push(`build ${dockerfile} ${tag}`);
     log("#1 [internal] load build definition");
     if (this.failBuild) {

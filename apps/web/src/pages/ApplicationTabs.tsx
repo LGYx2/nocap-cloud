@@ -1,30 +1,16 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import type { Application, ApplicationUpdate, EnvVar } from "@nocap/shared";
+import { useNavigate } from "@tanstack/react-router";
+import type { Application, ApplicationUpdate } from "@nocap/shared";
 import { RELEASE_PRESETS } from "@nocap/shared/catalog";
 import { type ChangeEvent, useState } from "react";
 import { api, ApiRequestError } from "../api";
 import { Dialog } from "../components/dialog";
-import {
-  CheckIcon,
-  DatabaseIcon,
-  EyeIcon,
-  KeyIcon,
-  PlusIcon,
-  TrashIcon,
-} from "../components/icons";
+import { CheckIcon, EyeIcon, TrashIcon } from "../components/icons";
 import { CodeValue } from "../components/code";
 import { AddDomain, AppDomains, DnsHelp } from "../components/domains";
 import { CopyButton, Panel } from "../components/panel";
 import { Alert, Button, Field } from "../components/ui";
-import {
-  NameInput,
-  SaveVariables,
-  ShowValues,
-  useVariables,
-  ValueInput,
-} from "../components/variables";
-import { envQuery, queryClient, refreshApps, settingsQuery } from "../queries";
+import { queryClient, refreshApps, settingsQuery } from "../queries";
 
 const fieldError = (error: unknown, name: string) =>
   error instanceof ApiRequestError ? error.fields[name] : undefined;
@@ -39,190 +25,6 @@ export function DomainsTab({ app }: { app: Application }) {
         <AppDomains app={app} />
       </div>
       <DnsHelp />
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- environment
-
-/** Reads KEY=value lines, as in a .env file. Quotes around values are removed. */
-export function parseDotenv(text: string): Array<{ key: string; value: string }> {
-  const vars: Array<{ key: string; value: string }> = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-    if (!match) continue;
-    let value = match[2] ?? "";
-    if (/^(["']).*\1$/.test(value)) value = value.slice(1, -1);
-    vars.push({ key: match[1] ?? "", value });
-  }
-  return vars;
-}
-
-export function EnvironmentTab({ app }: { app: Application }) {
-  const { data, isPending, error } = useQuery(envQuery(app.id));
-  const form = useVariables<{ vars: EnvVar[] }>(
-    `/api/applications/${app.id}/env`,
-    data?.vars,
-    ({ vars }) =>
-      queryClient.setQueryData(envQuery(app.id).queryKey, (old) => ({
-        linked: old?.linked ?? [],
-        shared: old?.shared ?? [],
-        vars,
-      })),
-  );
-  const [importing, setImporting] = useState(false);
-  const [paste, setPaste] = useState("");
-  const linked = data?.linked ?? [];
-  // A name set here, or by a linked database, wins over the shared one.
-  const shared = (data?.shared ?? []).filter(
-    (key) => !form.rows.some((r) => r.key === key) && !linked.some((l) => l.variable === key),
-  );
-
-  if (error) return <Alert>{error.message}</Alert>;
-
-  return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-      <div className="min-w-0 lg:col-span-2">
-        <Panel
-          title="Environment variables"
-          description="Passed to the app when it starts. Values are encrypted on the server."
-          footer={<SaveVariables form={form} saved="Saved. Redeploy to apply." />}
-        >
-          <div className="mb-3 flex flex-wrap gap-2">
-            <Button variant="outline" onClick={form.add}>
-              <PlusIcon />
-              Add variable
-            </Button>
-            <Button variant="outline" onClick={() => setImporting(true)}>
-              Paste .env
-            </Button>
-            <ShowValues form={form} />
-          </div>
-
-          {linked.length > 0 ? (
-            <ul className="mb-3 space-y-2">
-              {linked.map((link) => (
-                <li
-                  key={link.linkId}
-                  className="flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs"
-                >
-                  <DatabaseIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="font-mono">{link.variable}</span>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                    from{" "}
-                    <Link
-                      to="/databases/$databaseId"
-                      params={{ databaseId: link.databaseId }}
-                      className="font-medium text-foreground hover:underline"
-                    >
-                      {link.databaseName}
-                    </Link>
-                    , set on every deploy
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {shared.length > 0 ? (
-            <p className="mb-3 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-              <KeyIcon className="size-3.5 shrink-0" />
-              <span className="min-w-0 break-words">
-                <span className="font-mono text-foreground">{shared.join(", ")}</span> from{" "}
-                <Link
-                  to="/projects/$projectId/variables"
-                  params={{ projectId: app.projectId }}
-                  className="font-medium text-foreground hover:underline"
-                >
-                  Shared variables
-                </Link>
-                , set on every deploy
-              </span>
-            </p>
-          ) : null}
-          {isPending ? (
-            <div className="h-24 animate-pulse rounded-lg bg-muted/50" />
-          ) : form.rows.length === 0 ? (
-            <div className="flex flex-col items-center rounded-lg border border-dashed px-6 py-8 text-center">
-              <KeyIcon className="size-5 text-muted-foreground" />
-              <p className="mt-2 text-sm text-muted-foreground">
-                No variables yet. Add one, or paste the contents of a .env file.
-              </p>
-            </div>
-          ) : (
-            <ul className="space-y-2">
-              {form.rows.map((row) => (
-                <li key={row.id} className="flex gap-2">
-                  <NameInput row={row} form={form} className="w-2/5" />
-                  <ValueInput row={row} form={form} />
-                  <Button
-                    variant="ghost"
-                    aria-label={`Remove ${row.key || "variable"}`}
-                    onClick={() => form.remove(row.id)}
-                    className="px-2.5 text-muted-foreground hover:text-destructive"
-                  >
-                    <TrashIcon />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-      </div>
-
-      <Panel title="Good to know">
-        <ul className="space-y-3 text-sm text-muted-foreground">
-          <li>Changes apply on the next deployment.</li>
-          <li>
-            Values are stored with AES-256-GCM using your server's master key, and never written to
-            build logs.
-          </li>
-          <li>Showing them asks for your passkey or password, and is noted in Activity.</li>
-          <li>
-            Your app reads them as normal environment variables, like{" "}
-            <code className="rounded bg-muted px-1 font-mono text-xs">
-              process.env.DATABASE_URL
-            </code>
-            .
-          </li>
-        </ul>
-      </Panel>
-
-      <Dialog
-        open={importing}
-        onClose={() => setImporting(false)}
-        title="Paste a .env file"
-        size="lg"
-      >
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            form.merge(parseDotenv(paste));
-            setPaste("");
-            setImporting(false);
-          }}
-        >
-          <textarea
-            value={paste}
-            onChange={(e) => setPaste(e.target.value)}
-            rows={10}
-            placeholder={"DATABASE_URL=postgres://...\nAPI_KEY=..."}
-            className="w-full rounded-lg border border-input bg-field p-3 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            spellCheck={false}
-            autoFocus
-          />
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setImporting(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!paste.trim()}>
-              Add {parseDotenv(paste).length || ""} variables
-            </Button>
-          </div>
-        </form>
-      </Dialog>
     </div>
   );
 }

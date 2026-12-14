@@ -28,3 +28,7 @@ export const canGoBack = (
   deployment.status === "superseded" &&
   deployment.imageTag !== null &&
   deployment.imageTag !== live?.imageTag;
+
+/** Frameworks copy variables with these names into the pages they build, for everyone to read. */
+export const isPublicVariable = (name: string): boolean =>
+  /^(NEXT_PUBLIC|NUXT_PUBLIC|EXPO_PUBLIC|PUBLIC|VITE|REACT_APP|GATSBY)_/.test(name);

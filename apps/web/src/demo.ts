@@ -20,6 +20,7 @@ import {
   type ApiError,
   type Application,
   type AppStatus,
+  type AppVar,
   type DatabaseEngine,
   type Deployment,
   type Domain,
@@ -49,9 +50,10 @@ import {
   PROJECT_DESCRIPTION_MAX,
   PROJECT_NAME_MAX,
   canGoBack,
+  isPublicVariable,
 } from "@nocap/shared/constants";
 
-const STORAGE_KEY = "nocap-demo-v10";
+const STORAGE_KEY = "nocap-demo-v11";
 
 const DEMO_GITHUB: GitProvider = {
   id: "9a000000-0000-4000-8000-000000000001",
@@ -108,6 +110,13 @@ type DemoDeployment = Omit<Deployment, "applicationName" | "projectId"> & {
   outcome: "running" | "failed";
 };
 
+interface DemoVar {
+  key: string;
+  value: string;
+  build?: boolean;
+  run?: boolean;
+}
+
 export interface DemoState {
   signedIn: boolean;
   projects: DemoProject[];
@@ -118,9 +127,9 @@ export interface DemoState {
   incidents: Incident[];
   watch: DemoWatch;
   domains: Domain[];
-  env: Record<string, Array<{ key: string; value: string }>>;
+  env: Record<string, DemoVar[]>;
   /** Shared variables of each project. */
-  sharedVars: Record<string, Array<{ key: string; value: string }>>;
+  sharedVars: Record<string, DemoVar[]>;
   providers: GitProvider[];
   panelUrl: string | null;
   security: Omit<SecurityOverview, "sessions" | "passkeysAvailable"> & { allowed: string[] };
@@ -463,6 +472,10 @@ export function seedState(now = Date.now()): DemoState {
         { key: "JWT_SECRET", value: "demo-only-not-a-real-secret" },
         { key: "LOG_LEVEL", value: "info" },
       ],
+      [admin]: [
+        { key: "NPM_TOKEN", value: "demo-only-not-a-real-token", build: true, run: false },
+        { key: "VITE_SUPPORT_URL", value: "https://help.meridian.dev" },
+      ],
       [ingest]: [{ key: "KAFKA_BROKERS", value: "kafka:9092" }],
     },
     sharedVars: {
@@ -480,14 +493,23 @@ export function seedState(now = Date.now()): DemoState {
 
 /** The new list of variables. One without a value keeps the value it had. */
 function keepValues(
-  vars: Array<{ key: string; value?: string | null }>,
-  saved: Array<{ key: string; value: string }> = [],
-): Array<{ key: string; value: string }> {
+  vars: Array<Omit<DemoVar, "value"> & { value?: string | null }>,
+  saved: DemoVar[] = [],
+): DemoVar[] {
   const old = new Map(saved.map((v) => [v.key, v.value]));
   return vars
-    .map(({ key, value }) => ({ key, value: value ?? old.get(key) ?? "" }))
+    .map((v) => ({ ...v, value: v.value ?? old.get(v.key) ?? "" }))
     .sort((a, b) => a.key.localeCompare(b.key));
 }
+
+/** The variables of an app without their values, like the server lists them. */
+const namesOf = (vars: DemoVar[] = []): AppVar[] =>
+  vars.map((v) => ({
+    key: v.key,
+    value: null,
+    build: v.build ?? isPublicVariable(v.key),
+    run: v.run ?? true,
+  }));
 
 export function loadState(): DemoState {
   try {
@@ -1837,7 +1859,7 @@ export function handle(
     }
 
     if (sub === "env" && method === "GET") {
-      const vars = (state.env[app.id] ?? []).map((v) => ({ key: v.key, value: null }));
+      const vars = namesOf(state.env[app.id]);
       const shared = (state.sharedVars[app.projectId] ?? []).map((v) => v.key);
       return ok({ vars, linked: linkedVariables(state, app.id), shared });
     }
@@ -1854,8 +1876,10 @@ export function handle(
         );
       }
       const vars = keepValues(input.vars, state.env[app.id]);
+      const nowhere = namesOf(vars).find((v) => !v.build && !v.run);
+      if (nowhere) return fail(400, `Choose Build, Running app or both for ${nowhere.key}.`);
       state.env[app.id] = vars;
-      return ok({ vars: vars.map((v) => ({ key: v.key, value: null })) });
+      return ok({ vars: namesOf(vars) });
     }
   }
 

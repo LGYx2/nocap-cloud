@@ -279,6 +279,9 @@ export const envVars = pgTable(
       .references(() => applications.id, { onDelete: "cascade" }),
     key: text("key").notNull(),
     valueEnc: text("value_enc").notNull(),
+    /** Available while the image is built, and in the running container. */
+    build: boolean("build").notNull().default(false),
+    run: boolean("run").notNull().default(true),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
