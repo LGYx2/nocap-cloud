@@ -56,10 +56,11 @@ host_ip=$(hostname -I | awk '{print $1}')
 must "this server" curl -fsS --max-time 5 "$URL/api/health"
 must "the VPN address" curl -fsS --max-time 5 http://10.86.0.1:3000/api/health
 must_not "port 3000 is closed on the public address" curl -fsS --max-time 5 "http://$host_ip:3000/api/health"
-must "two devices were added" sh -c '[ "$(nocap vpn list | wc -l)" -eq 2 ]'
+two_devices() { [ "$(nocap vpn list | wc -l)" -eq 2 ]; }
+must "two devices were added" two_devices
 must "a device can be added" nocap vpn add laptop text
 must "a device can be removed" nocap vpn remove laptop
-must "two devices are left" sh -c '[ "$(nocap vpn list | wc -l)" -eq 2 ]'
+must "two devices are left" two_devices
 
 # A VPN device, in a network namespace of its own with one cable to this server.
 step "A device on the VPN"
