@@ -1,0 +1,8 @@
+# Known findings in the image that do not affect Nocap Cloud. Each one needs a reason, and goes away
+# when the fixed package is out.
+ignore:
+  # Inside Alpine's Docker command line tools. It needs Docker to unpack a hostile archive (docker cp,
+  # docker load). The panel never does that, and the Docker guard refuses it. Waiting for Alpine.
+  - vulnerability: GHSA-hfg8-hc9c-6c3h
+    package:
+      name: github.com/moby/go-archive
