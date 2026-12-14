@@ -19,6 +19,14 @@ const page = {
   dashboard: lazyRouteComponent(() => import("./pages/DashboardPage"), "DashboardPage"),
   projects: lazyRouteComponent(() => import("./pages/ProjectsPage"), "ProjectsPage"),
   project: lazyRouteComponent(() => import("./pages/ProjectPage"), "ProjectPage"),
+  projectDomains: lazyRouteComponent(
+    () => import("./pages/ProjectDomainsPage"),
+    "ProjectDomainsPage",
+  ),
+  projectSettings: lazyRouteComponent(
+    () => import("./pages/ProjectSettingsPage"),
+    "ProjectSettingsPage",
+  ),
   application: lazyRouteComponent(() => import("./pages/ApplicationPage"), "ApplicationPage"),
   deployments: lazyRouteComponent(() => import("./pages/DeploymentsPage"), "DeploymentsPage"),
   databases: lazyRouteComponent(() => import("./pages/DatabasesPage"), "DatabasesPage"),
@@ -132,6 +140,23 @@ const projectRoute = createRoute({
   component: page.project,
 });
 
+const projectDomainsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/projects/$projectId/domains",
+  component: page.projectDomains,
+});
+
+const projectSettingsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/projects/$projectId/settings",
+  component: page.projectSettings,
+});
+
+/** Lists of the whole server that can show one project: ?project=id. */
+const projectFilter = (search: Record<string, unknown>): { project?: string } => ({
+  project: typeof search.project === "string" ? search.project : undefined,
+});
+
 interface AppSearch {
   tab?: AppTab;
   deployment?: string;
@@ -150,15 +175,14 @@ const applicationRoute = createRoute({
 const deploymentsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/deployments",
-  validateSearch: (search: Record<string, unknown>): { project?: string } => ({
-    project: typeof search.project === "string" ? search.project : undefined,
-  }),
+  validateSearch: projectFilter,
   component: page.deployments,
 });
 
 const databasesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/databases",
+  validateSearch: projectFilter,
   component: page.databases,
 });
 
@@ -171,6 +195,7 @@ const databaseRoute = createRoute({
 const monitoringRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/monitoring",
+  validateSearch: projectFilter,
   component: page.monitoring,
 });
 
@@ -222,6 +247,8 @@ export const router = createRouter({
       dashboardRoute,
       projectsRoute,
       projectRoute,
+      projectDomainsRoute,
+      projectSettingsRoute,
       applicationRoute,
       deploymentsRoute,
       databasesRoute,

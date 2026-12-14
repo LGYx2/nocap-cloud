@@ -6,15 +6,18 @@ import { api, ApiRequestError } from "../api";
 import { Alert, Button, Field } from "../components/ui";
 import { queryClient } from "../queries";
 
-/** Create a project, or edit one when `project` is given. */
+/**
+ * Create a project, or edit one when `project` is given. Without `onCancel` it is part of a page
+ * and says so when it saved.
+ */
 export function ProjectForm({
   project,
   onDone,
   onCancel,
 }: {
   project?: Project;
-  onDone: (project: Project) => void;
-  onCancel: () => void;
+  onDone?: (project: Project) => void;
+  onCancel?: () => void;
 }) {
   const [form, setForm] = useState({
     name: project?.name ?? "",
@@ -29,11 +32,16 @@ export function ProjectForm({
     onSuccess: async ({ project: saved }) => {
       queryClient.setQueryData(["projects", saved.id], saved);
       await queryClient.invalidateQueries({ queryKey: ["projects"], exact: true });
-      onDone(saved);
+      onDone?.(saved);
     },
   });
 
   const fields = save.error instanceof ApiRequestError ? save.error.fields : {};
+
+  function change(next: Partial<typeof form>) {
+    setForm({ ...form, ...next });
+    if (save.isSuccess) save.reset();
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -48,9 +56,9 @@ export function ProjectForm({
         value={form.name}
         maxLength={PROJECT_NAME_MAX}
         placeholder="My project"
-        onChange={(e) => setForm({ ...form, name: e.target.value })}
+        onChange={(e) => change({ name: e.target.value })}
         error={fields.name}
-        autoFocus
+        autoFocus={!project}
         required
       />
       <Field
@@ -58,13 +66,19 @@ export function ProjectForm({
         value={form.description}
         maxLength={PROJECT_DESCRIPTION_MAX}
         placeholder="Optional"
-        onChange={(e) => setForm({ ...form, description: e.target.value })}
+        onChange={(e) => change({ description: e.target.value })}
         error={fields.description}
       />
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" onClick={onCancel}>
-          Cancel
-        </Button>
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+        {onCancel ? (
+          <Button type="button" variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+        ) : save.isSuccess ? (
+          <span role="status" className="text-sm text-muted-foreground">
+            Saved
+          </span>
+        ) : null}
         <Button type="submit" disabled={save.isPending}>
           {save.isPending ? "Saving…" : project ? "Save changes" : "Create project"}
         </Button>

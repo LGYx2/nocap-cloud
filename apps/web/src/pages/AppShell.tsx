@@ -1,114 +1,92 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, Outlet, useNavigate } from "@tanstack/react-router";
+import { Link, linkOptions, Outlet, useNavigate } from "@tanstack/react-router";
 import type { ComponentType, ReactNode, SVGProps } from "react";
 import { api } from "../api";
 import { ConfirmGate } from "../components/confirm-gate";
 import {
   ActivityIcon,
   ArrowLeftIcon,
+  BoxIcon,
   ChevronRightIcon,
   DashboardIcon,
   DatabaseIcon,
   FolderIcon,
   GitBranchIcon,
-  HistoryIcon,
+  GlobeIcon,
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
   RocketIcon,
-  ServerIcon,
   SettingsIcon,
-  ShieldIcon,
   SunIcon,
 } from "../components/icons";
+import {
+  projectLink,
+  ProjectSwitcher,
+  useCurrentProject,
+  usePath,
+} from "../components/project-switcher";
 import { cn, Logo } from "../components/ui";
 import { initials } from "../lib/format";
-import { healthQuery, meQuery, queryClient } from "../queries";
+import { mainSection, projectSection, type ProjectSection } from "../lib/project-nav";
+import { meQuery, queryClient } from "../queries";
 import { type Theme, useTheme } from "../theme";
 
 type IconType = ComponentType<SVGProps<SVGSVGElement>>;
 
 /**
  * Main pages. `short` is the label in the phone's bottom tab bar, which has room for five;
- * on phones, databases are reached from their project and the others from Settings.
+ * on phones, databases and Git providers are linked from Settings.
  */
 const main = [
-  { to: "/", label: "Dashboard", short: "Home", icon: DashboardIcon, exact: true, tab: true },
+  { link: linkOptions({ to: "/" }), label: "Dashboard", short: "Home", icon: DashboardIcon },
   {
-    to: "/projects",
+    link: linkOptions({ to: "/projects" }),
     label: "Projects",
     short: "Projects",
     icon: FolderIcon,
-    exact: false,
-    tab: true,
   },
   {
-    to: "/deployments",
+    link: linkOptions({ to: "/deployments", search: {} }),
     label: "Deployments",
     short: "Deploys",
     icon: RocketIcon,
-    exact: false,
-    tab: true,
   },
+  { link: linkOptions({ to: "/databases", search: {} }), label: "Databases", icon: DatabaseIcon },
   {
-    to: "/databases",
-    label: "Databases",
-    short: "Databases",
-    icon: DatabaseIcon,
-    exact: false,
-    tab: false,
-  },
-  {
-    to: "/monitoring",
+    link: linkOptions({ to: "/monitoring", search: {} }),
     label: "Monitoring",
     short: "Monitor",
     icon: ActivityIcon,
-    exact: false,
-    tab: true,
   },
+  { link: linkOptions({ to: "/git", search: {} }), label: "Git providers", icon: GitBranchIcon },
   {
-    to: "/git",
-    label: "Git providers",
-    short: "Git",
-    icon: GitBranchIcon,
-    exact: false,
-    tab: false,
-  },
-  {
-    to: "/security",
-    label: "Security",
-    short: "Security",
-    icon: ShieldIcon,
-    exact: false,
-    tab: false,
-  },
-  {
-    to: "/activity",
-    label: "Activity",
-    short: "Activity",
-    icon: HistoryIcon,
-    exact: false,
-    tab: false,
-  },
-  {
-    to: "/settings",
+    link: linkOptions({ to: "/settings" }),
     label: "Settings",
     short: "Settings",
     icon: SettingsIcon,
-    exact: false,
-    tab: true,
   },
-] as const;
-
-const soon: Array<{ label: string; icon: IconType }> = [{ label: "Servers", icon: ServerIcon }];
-
-const themes: Array<{ value: Theme; label: string; icon: IconType }> = [
-  { value: "system", label: "System theme", icon: MonitorIcon },
-  { value: "light", label: "Light theme", icon: SunIcon },
-  { value: "dark", label: "Dark theme", icon: MoonIcon },
 ];
 
-export function ThemeSwitch() {
+/** Pages of the open project. They replace the main ones while you are inside it. */
+const inProject: Array<{ section: ProjectSection; label: string; short: string; icon: IconType }> =
+  [
+    { section: "services", label: "Services", short: "Services", icon: BoxIcon },
+    { section: "deployments", label: "Deployments", short: "Deploys", icon: RocketIcon },
+    { section: "domains", label: "Domains", short: "Domains", icon: GlobeIcon },
+    { section: "databases", label: "Databases", short: "Databases", icon: DatabaseIcon },
+    { section: "monitoring", label: "Monitoring", short: "Monitor", icon: ActivityIcon },
+    { section: "settings", label: "Project settings", short: "Settings", icon: SettingsIcon },
+  ];
+
+const themes: Array<{ value: Theme; label: string; icon: IconType }> = [
+  { value: "system", label: "System", icon: MonitorIcon },
+  { value: "light", label: "Light", icon: SunIcon },
+  { value: "dark", label: "Dark", icon: MoonIcon },
+];
+
+/** System, light or dark. Icons only in the sidebar, with words in Settings. */
+export function ThemeSwitch({ labels = false }: { labels?: boolean }) {
   const [theme, setTheme] = useTheme();
   return (
     <div role="radiogroup" aria-label="Theme" className="inline-flex rounded-lg border p-0.5">
@@ -118,33 +96,48 @@ export function ThemeSwitch() {
           type="button"
           role="radio"
           aria-checked={theme === value}
-          aria-label={label}
-          title={label}
+          aria-label={`${label} theme`}
+          title={`${label} theme`}
           onClick={() => setTheme(value)}
           className={cn(
-            "rounded-sm p-1.5 transition-colors",
+            "inline-flex items-center gap-[7px] rounded-md text-sm font-medium transition-colors",
+            labels ? "h-8 px-3" : "p-1.5",
             theme === value
-              ? "bg-accent text-foreground"
+              ? "bg-foreground/10 text-foreground"
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <Icon className="size-3.5" />
+          <Icon className="size-[15px]" />
+          {labels ? label : null}
         </button>
       ))}
     </div>
   );
 }
 
+const sideLink = (active: boolean) =>
+  cn(
+    "flex h-[34px] shrink-0 items-center gap-2.5 px-5 text-sm transition-colors hover:text-foreground",
+    active ? "font-semibold text-foreground" : "text-muted-foreground",
+  );
+
+const tabLink = (active: boolean) =>
+  cn(
+    "flex min-h-[54px] flex-col items-center justify-center gap-1 pt-1.5 text-[11px] font-medium",
+    active ? "text-foreground" : "text-muted-foreground",
+  );
+
 /**
  * Frame for every signed-in page.
- * Desktop: sidebar and page on two rounded panels. Phone: a top bar with the logo and sign-out,
- * the page in between, and a bottom tab bar, laid out around the notch and home indicator so it
- * also works as an installed app.
+ * Desktop: a sidebar that stays put and a page that scrolls on its own. Phone: a top bar with the
+ * logo and sign-out, the page in between, and a bottom tab bar, laid out around the notch and
+ * home indicator so it also works as an installed app.
  */
 export function AppShell() {
   const navigate = useNavigate();
   const { data: user } = useQuery(meQuery);
-  const { data: health } = useQuery(healthQuery);
+  const project = useCurrentProject();
+  const path = usePath();
 
   const logout = useMutation({
     mutationFn: () => api<void>("/api/auth/logout", { method: "POST" }),
@@ -162,14 +155,36 @@ export function AppShell() {
       disabled={logout.isPending}
       aria-label="Sign out"
       title="Sign out"
-      className="flex size-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50 md:size-auto md:p-2"
+      className="flex size-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50 md:size-8"
     >
       <LogOutIcon />
     </button>
   );
 
+  const items = project
+    ? project === "loading"
+      ? []
+      : inProject.map((item) => ({
+          key: item.section as string,
+          label: item.label,
+          short: item.short,
+          icon: item.icon,
+          link: projectLink(project.id, item.section),
+          active: projectSection(path) === item.section,
+        }))
+    : main.map((item) => ({
+        key: item.link.to as string,
+        label: item.label,
+        short: item.short,
+        icon: item.icon as IconType,
+        link: item.link,
+        active: mainSection(path) === item.link.to,
+      }));
+  const tabs = items.filter((item) => item.short);
+  const navLabel = project ? "Project" : "Main";
+
   return (
-    <div className="flex min-h-full flex-col bg-background md:h-dvh md:flex-row md:gap-2 md:overflow-hidden md:bg-shell md:p-2">
+    <div className="flex min-h-full flex-col bg-background md:h-dvh md:flex-row md:overflow-hidden">
       {/* Phone: top bar */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b bg-background pt-[env(safe-area-inset-top)] pr-2 pl-4 md:hidden">
         <Link to="/" className="flex h-14 items-center" aria-label="Nocap Cloud home">
@@ -179,88 +194,79 @@ export function AppShell() {
       </header>
 
       {/* Desktop: sidebar */}
-      <aside className="hidden shrink-0 flex-col bg-sidebar md:flex md:h-full md:w-64 md:overflow-y-auto md:rounded-2xl md:border md:shadow-sm">
-        <div className="px-5 py-5">
+      <aside className="hidden h-full w-58 shrink-0 flex-col overflow-y-auto border-r bg-sidebar py-5 md:flex">
+        <Link to="/" aria-label="Nocap Cloud home" className="mb-6 px-5">
           <Logo />
-        </div>
+        </Link>
 
-        <nav aria-label="Main" className="flex flex-col gap-1 px-3">
-          {main.map(({ to, label, icon: Icon, exact }) => (
+        {project ? (
+          <Link to="/projects" className={cn(sideLink(false), "mb-2.5")}>
+            <ArrowLeftIcon />
+            All projects
+          </Link>
+        ) : null}
+        <nav
+          aria-label={navLabel}
+          className={cn("flex flex-col", project && "border-t pt-2.5")}
+          aria-busy={project === "loading"}
+        >
+          {items.map(({ key, label, icon: Icon, link, active }) => (
             <Link
-              key={to}
-              to={to}
-              activeOptions={{ exact }}
-              className="flex h-8 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-              activeProps={{ className: "bg-accent font-medium !text-foreground" }}
+              key={key}
+              {...link}
+              activeOptions={{ exact: true, includeSearch: true }}
+              aria-current={active ? "page" : undefined}
+              className={sideLink(active)}
             >
               <Icon />
               {label}
             </Link>
           ))}
-          <span className="mt-5 mb-1 px-2.5 text-[11px] font-medium tracking-wide text-muted-foreground/70 uppercase">
-            Coming next
-          </span>
-          {soon.map(({ label, icon: Icon }) => (
-            <span
-              key={label}
-              aria-disabled="true"
-              className="flex h-8 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground/60"
-            >
-              <Icon />
-              {label}
-              <span className="ml-auto rounded-full border px-2 py-0.5 text-[10px] leading-none font-medium tracking-wide uppercase">
-                soon
-              </span>
-            </span>
-          ))}
         </nav>
 
-        <div className="mt-auto flex flex-col gap-3 p-3">
-          <div className="flex items-center justify-between px-1">
-            <ThemeSwitch />
-            <span className="font-mono text-[11px] text-muted-foreground">
-              {health?.version ?? ""}
-            </span>
-          </div>
-          <div className="flex items-center gap-2.5 rounded-2xl border bg-background p-2 shadow-sm">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary text-xs font-semibold text-primary-foreground">
-              {user ? initials(user.name) : ""}
-            </span>
-            <span className="min-w-0 flex-1 leading-tight">
-              <span className="block truncate text-sm font-medium">{user?.name}</span>
-              <span className="block truncate text-xs text-muted-foreground">{user?.email}</span>
-            </span>
-            {signOut}
-          </div>
+        <div className="mt-auto flex items-center justify-between px-5 pt-5 pb-4 text-sm text-muted-foreground">
+          <span>Theme</span>
+          <ThemeSwitch />
+        </div>
+        <div className="flex items-center gap-2.5 border-t px-5 pt-5">
+          <span
+            aria-hidden="true"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
+          >
+            {user ? initials(user.name) : ""}
+          </span>
+          <span className="min-w-0 flex-1 leading-tight">
+            <span className="block truncate text-sm font-medium">{user?.name}</span>
+            <span className="block truncate text-xs text-muted-foreground">{user?.email}</span>
+          </span>
+          {signOut}
         </div>
       </aside>
 
       {/* The page. On phones it leaves room for the tab bar and the home indicator. */}
-      <div className="min-w-0 flex-1 bg-background pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:h-full md:overflow-y-auto md:rounded-2xl md:border md:pb-0 md:shadow-sm">
+      <div className="min-w-0 flex-1 pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:h-full md:overflow-y-auto md:pb-0">
         <Outlet />
       </div>
 
       {/* Phone: bottom tab bar */}
       <nav
-        aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-30 border-t bg-background pb-[calc(8px+env(safe-area-inset-bottom))] md:hidden"
+        aria-label={navLabel}
+        className="fixed inset-x-0 bottom-0 z-30 min-h-[63px] border-t bg-background pb-[calc(8px+env(safe-area-inset-bottom))] md:hidden"
       >
-        <ul className="grid grid-cols-5">
-          {main
-            .filter((item) => item.tab)
-            .map(({ to, short, icon: Icon, exact }) => (
-              <li key={to}>
-                <Link
-                  to={to}
-                  activeOptions={{ exact }}
-                  className="flex min-h-[52px] flex-col items-center justify-center gap-1 pt-2 text-[10.5px] font-medium text-muted-foreground transition-colors"
-                  activeProps={{ className: "!text-foreground", "aria-current": "page" }}
-                >
-                  <Icon className="size-[22px]" />
-                  {short}
-                </Link>
-              </li>
-            ))}
+        <ul className="flex">
+          {tabs.map(({ key, short, icon: Icon, link, active }) => (
+            <li key={key} className="min-w-0 flex-1">
+              <Link
+                {...link}
+                activeOptions={{ exact: true, includeSearch: true }}
+                aria-current={active ? "page" : undefined}
+                className={tabLink(active)}
+              >
+                <Icon className="size-[22px]" />
+                {short}
+              </Link>
+            </li>
+          ))}
         </ul>
       </nav>
       <ConfirmGate />
@@ -268,34 +274,70 @@ export function AppShell() {
   );
 }
 
+export interface Crumb {
+  label: string;
+  /** Where it leads. The last one is the open page and has no link. */
+  link?: ReturnType<typeof projectLink> | { to: "/settings" };
+}
+
 /**
- * Top bar of a page. Desktop: breadcrumb trail and actions. Phone: no breadcrumbs; pages inside
- * another page get a back arrow and their title, and actions stay on the right.
+ * Every signed-in page: the top bar with the project switcher and where you are, then the title,
+ * what you can do, and the content.
  */
-export function PageHeader({
-  crumbs,
+export function Page({
+  crumbs = [],
+  title,
+  description,
   actions,
+  heading,
+  narrow = false,
+  children,
 }: {
-  crumbs: Array<{ label: string; to?: string }>;
+  /** The pages after the switcher, the open one last. */
+  crumbs?: Crumb[];
+  title?: string;
+  description?: ReactNode;
   actions?: ReactNode;
+  /** Replaces the title, for the page of one app or database. */
+  heading?: ReactNode;
+  narrow?: boolean;
+  children: ReactNode;
 }) {
-  const current = crumbs.at(-1);
-  const parent = crumbs.slice(0, -1).findLast((crumb) => crumb.to);
+  const project = useCurrentProject();
+  const path = usePath();
+  const parent: Crumb["link"] | { to: "/projects" } | undefined =
+    crumbs.slice(0, -1).findLast((crumb) => crumb.link)?.link ??
+    (project && project !== "loading"
+      ? path.startsWith("/apps/")
+        ? projectLink(project.id, "services")
+        : { to: "/projects" }
+      : undefined);
 
   return (
     <>
-      <header className="sticky top-0 z-20 hidden min-h-14 flex-wrap items-center justify-between gap-3 border-b bg-background px-8 py-2.5 md:flex">
-        <nav aria-label="Breadcrumb" className="min-w-0">
-          <ol className="flex items-center gap-1.5 text-sm">
+      <header className="sticky top-[calc(3.5rem+1px+env(safe-area-inset-top))] z-20 flex h-14 items-center gap-1.5 border-b bg-background px-4 text-sm md:top-0 md:h-[57px] md:px-8">
+        {parent ? (
+          <Link
+            {...parent}
+            aria-label="Back"
+            className="-ml-3 flex size-11 shrink-0 items-center justify-center text-muted-foreground md:hidden"
+          >
+            <ArrowLeftIcon />
+          </Link>
+        ) : null}
+        <ProjectSwitcher />
+        <nav aria-label="Breadcrumb" className="min-w-0 max-sm:shrink">
+          <ol className="flex items-center gap-1.5">
             {crumbs.map((crumb, index) => {
               const last = index === crumbs.length - 1;
               return (
-                <li key={crumb.label} className="flex min-w-0 items-center gap-1.5">
-                  {crumb.to && !last ? (
-                    <Link
-                      to={crumb.to}
-                      className="text-muted-foreground transition-colors hover:text-foreground"
-                    >
+                <li
+                  key={crumb.label}
+                  className={cn("flex min-w-0 items-center gap-1.5", !last && "max-md:hidden")}
+                >
+                  <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  {crumb.link && !last ? (
+                    <Link {...crumb.link} className="text-muted-foreground hover:text-foreground">
                       {crumb.label}
                     </Link>
                   ) : (
@@ -303,34 +345,29 @@ export function PageHeader({
                       {crumb.label}
                     </span>
                   )}
-                  {last ? null : <ChevronRightIcon className="size-3.5 text-muted-foreground" />}
                 </li>
               );
             })}
           </ol>
         </nav>
-        {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
       </header>
 
-      {parent?.to || actions ? (
-        <div className="flex min-h-14 items-center gap-2 border-b px-2 md:hidden">
-          {parent?.to ? (
-            <>
-              <Link
-                to={parent.to}
-                aria-label={`Back to ${parent.label}`}
-                className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <ArrowLeftIcon className="size-5" />
-              </Link>
-              <span className="min-w-0 flex-1 truncate font-semibold">{current?.label}</span>
-            </>
-          ) : (
-            <span className="flex-1" />
-          )}
-          {actions ? <div className="flex shrink-0 items-center gap-2 pr-2">{actions}</div> : null}
-        </div>
-      ) : null}
+      <main className={cn("px-4 pt-7 pb-10 md:px-8", narrow ? "max-w-[844px]" : "max-w-[1440px]")}>
+        {heading || title ? (
+          <div className="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+            {heading ?? (
+              <div className="min-w-0 flex-[1_1_16rem]">
+                <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+                {description ? (
+                  <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">{description}</p>
+                ) : null}
+              </div>
+            )}
+            {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+          </div>
+        ) : null}
+        {children}
+      </main>
     </>
   );
 }

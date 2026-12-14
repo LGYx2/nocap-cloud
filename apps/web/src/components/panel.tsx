@@ -21,7 +21,7 @@ export function Panel({
   return (
     <section
       className={cn(
-        "overflow-hidden rounded-2xl border bg-card shadow-xs",
+        "overflow-hidden rounded-2xl border bg-card",
         danger && "border-destructive/40",
         className,
       )}

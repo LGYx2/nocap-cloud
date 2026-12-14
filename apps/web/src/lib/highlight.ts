@@ -4,10 +4,10 @@
 export type TokenKind =
   | "dim" // timestamps, digests, durations
   | "link" // URLs
-  | "accent" // build steps, HTTP methods, prompts
-  | "info" // INFO, LOG
+  | "accent" // build steps, prompts, requests that change something
+  | "info" // INFO, LOG, requests that only read
   | "ok" // ready, done, 2xx
-  | "warn" // WARN, 4xx
+  | "warn" // WARN, 4xx, a second or more
   | "error" // ERROR, 5xx
   | "string"; // "quoted"
 
@@ -40,7 +40,8 @@ const PATTERNS: Array<[TokenKind | "status" | "sha", string]> = [
     "ok",
     String.raw`\b(?:ready|Ready|Done|done|Listening|listening|Pull complete|passed|Successfully|successfully|finished|applied)\b`,
   ],
-  ["accent", String.raw`\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b`],
+  ["info", String.raw`\b(?:GET|HEAD|OPTIONS)\b`],
+  ["accent", String.raw`\b(?:POST|PUT|PATCH|DELETE)\b`],
   ["status", String.raw`\b[1-5]\d\d(?=\s|$)`],
   ["dim", String.raw`\b\d+(?:\.\d+)?(?:ms|s)\b`],
   ["string", String.raw`"[^"\n]{0,200}"|'[^'\n]{0,200}'`],
@@ -48,9 +49,13 @@ const PATTERNS: Array<[TokenKind | "status" | "sha", string]> = [
 
 const REGEX = new RegExp(PATTERNS.map(([, source]) => `(${source})`).join("|"), "g");
 
-const STATUS: Record<string, TokenKind> = { "2": "ok", "3": "accent", "4": "warn", "5": "error" };
+const STATUS: Record<string, TokenKind> = { "2": "ok", "3": "info", "4": "warn", "5": "error" };
+
+const METHOD = /^(?:GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE)$/;
 
 const ERROR_LINE = /\b(?:ERROR|ERR!|FATAL|PANIC|Error:|error:|exit code: ?[1-9]|exit code [1-9])/;
+/** A request answered with 5xx, as in "GET /orders 502 12ms". */
+const SERVER_ERROR = /\b(?:GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE) \S+ 5\d\d(?=\s|$)/;
 const WARN_LINE = /\b(?:WARN|WARNING|Warning:|DEPRECATED)\b/;
 
 function tokenize(line: string): Token[] {
@@ -65,12 +70,17 @@ function tokenize(line: string): Token[] {
     }
     const group = match.findIndex((value, i) => i > 0 && value !== undefined);
     let kind = PATTERNS[group - 1]?.[0];
-    if (kind === "accent" && /^[A-Z]+$/.test(match[0])) http = true;
+    if (METHOD.test(match[0])) http = true;
     if (kind === "status") {
       // A three digit number is a status code only on a line with an HTTP method, after a space.
       const spaced = line[match.index - 1] === " ";
       kind = http && spaced ? (STATUS[match[0][0] ?? ""] ?? undefined) : undefined;
       if (!kind) continue;
+    }
+    // A request that took a second or more.
+    if (http && kind === "dim" && /^[\d.]+m?s$/.test(match[0])) {
+      const ms = parseFloat(match[0]) * (match[0].endsWith("ms") ? 1 : 1000);
+      if (ms >= 1000) kind = "warn";
     }
     if (kind === "sha") {
       // A commit hash, only right after "Commit ".
@@ -89,7 +99,7 @@ function classify(line: string): LineKind {
   if (line.startsWith("==> Failed")) return "step-failed";
   if (line.startsWith("==> Done")) return "step-done";
   if (line.startsWith("==>")) return "step";
-  if (ERROR_LINE.test(line)) return "error";
+  if (ERROR_LINE.test(line) || SERVER_ERROR.test(line)) return "error";
   if (WARN_LINE.test(line)) return "warn";
   return "plain";
 }

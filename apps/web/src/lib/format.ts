@@ -27,6 +27,32 @@ export function formatDate(iso: string): string {
   });
 }
 
+const dayKey = (date: Date) => date.toDateString();
+
+/** "Today", "Yesterday", "10 December", and the year too when it is not this one. */
+export function dayLabel(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (dayKey(date) === dayKey(now)) return "Today";
+  if (dayKey(date) === dayKey(yesterday)) return "Yesterday";
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
+/** "17:20". */
+export function clockTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+/** "1 app", "3 apps". */
+export function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
 /** "Ana Silva" becomes "AS", "Ana" becomes "AN". */
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);

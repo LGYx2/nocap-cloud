@@ -1,27 +1,24 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import type { Application, ApplicationUpdate, Domain, EnvVar } from "@nocap/shared";
+import type { Application, ApplicationUpdate, EnvVar } from "@nocap/shared";
 import { RELEASE_PRESETS } from "@nocap/shared/catalog";
-import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
-import { api, ApiRequestError, DEMO } from "../api";
+import { type ChangeEvent, useEffect, useState } from "react";
+import { api, ApiRequestError } from "../api";
 import { Dialog } from "../components/dialog";
 import {
   CheckIcon,
   DatabaseIcon,
-  ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
-  GlobeIcon,
   KeyIcon,
-  LockIcon,
   PlusIcon,
   TrashIcon,
 } from "../components/icons";
 import { CodeValue } from "../components/code";
+import { AddDomain, AppDomains, DnsHelp } from "../components/domains";
 import { CopyButton, Panel } from "../components/panel";
 import { Alert, Button, Field } from "../components/ui";
-import { timeAgo } from "../lib/format";
-import { domainsQuery, envQuery, queryClient, refreshApps, settingsQuery } from "../queries";
+import { envQuery, queryClient, refreshApps, settingsQuery } from "../queries";
 
 const fieldError = (error: unknown, name: string) =>
   error instanceof ApiRequestError ? error.fields[name] : undefined;
@@ -29,150 +26,13 @@ const fieldError = (error: unknown, name: string) =>
 // ---------------------------------------------------------------- domains
 
 export function DomainsTab({ app }: { app: Application }) {
-  const { data: domains = [], isPending } = useQuery(domainsQuery(app.id));
-  const [hostname, setHostname] = useState("");
-
-  const add = useMutation({
-    mutationFn: () =>
-      api<{ domain: Domain }>(`/api/applications/${app.id}/domains`, {
-        method: "POST",
-        body: { hostname },
-      }),
-    onSuccess: async () => {
-      setHostname("");
-      await queryClient.invalidateQueries({ queryKey: ["application", app.id, "domains"] });
-      await refreshApps(app.id);
-    },
-  });
-
-  const remove = useMutation({
-    mutationFn: (id: string) => api<void>(`/api/domains/${id}`, { method: "DELETE" }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["application", app.id, "domains"] });
-      await refreshApps(app.id);
-    },
-  });
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    add.mutate();
-  }
-
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-      <div className="min-w-0 space-y-6 lg:col-span-2">
-        <Panel
-          title="Add a domain"
-          description="Nocap routes the domain to this app and gets a free HTTPS certificate from Let's Encrypt."
-        >
-          <form onSubmit={submit} className="flex flex-col gap-3 sm:flex-row sm:items-start">
-            <Field
-              label="Domain"
-              className="flex-1"
-              placeholder="app.example.com"
-              value={hostname}
-              onChange={(e) => setHostname(e.target.value)}
-              error={fieldError(add.error, "hostname")}
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <Button
-              type="submit"
-              className="sm:mt-[1.375rem]"
-              disabled={!hostname || add.isPending}
-            >
-              <PlusIcon />
-              Add
-            </Button>
-          </form>
-          {add.error && !fieldError(add.error, "hostname") ? (
-            <div className="mt-3">
-              <Alert>{add.error.message}</Alert>
-            </div>
-          ) : null}
-        </Panel>
-
-        <section>
-          {isPending ? (
-            <div className="h-20 animate-pulse rounded-2xl bg-muted/50" />
-          ) : domains.length === 0 ? (
-            <div className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-10 text-center">
-              <GlobeIcon className="size-6 text-muted-foreground" />
-              <p className="mt-3 text-sm font-medium">No domains yet</p>
-              <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-                Without a domain the app runs, but only other apps on the server can reach it.
-              </p>
-            </div>
-          ) : (
-            <ul className="space-y-2">
-              {domains.map((domain) => (
-                <li
-                  key={domain.id}
-                  className="flex items-center gap-3 rounded-2xl border bg-card px-4 py-3 shadow-xs"
-                >
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-live/10 text-live">
-                    <LockIcon className="size-3.5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    {DEMO ? (
-                      <span className="block truncate text-sm font-medium">{domain.hostname}</span>
-                    ) : (
-                      <a
-                        href={`https://${domain.hostname}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex max-w-full items-center gap-1.5 truncate text-sm font-medium hover:underline"
-                      >
-                        {domain.hostname}
-                        <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" />
-                      </a>
-                    )}
-                    <p className="text-xs text-muted-foreground">
-                      {DEMO
-                        ? `Sample domain in the demo · added ${timeAgo(domain.createdAt)}`
-                        : `HTTPS by Let's Encrypt · added ${timeAgo(domain.createdAt)}`}
-                    </p>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    aria-label={`Remove ${domain.hostname}`}
-                    title="Remove"
-                    onClick={() => remove.mutate(domain.id)}
-                    disabled={remove.isPending}
-                    className="px-2.5 text-muted-foreground hover:text-destructive"
-                  >
-                    <TrashIcon />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+      <div className="min-w-0 space-y-5 lg:col-span-2">
+        <AddDomain apps={[app]} />
+        <AppDomains app={app} />
       </div>
-
-      <Panel
-        title="Point your DNS here"
-        description="Before adding a domain, create this record where you bought it."
-      >
-        <dl className="space-y-3 rounded-lg border bg-muted/40 p-3 font-mono text-xs">
-          <div className="flex justify-between gap-3">
-            <dt className="text-muted-foreground">Type</dt>
-            <dd>A</dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-muted-foreground">Name</dt>
-            <dd className="truncate">{hostname.split(".")[0] || "app"}</dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-muted-foreground">Value</dt>
-            <dd>your server's IP</dd>
-          </div>
-        </dl>
-        <p className="mt-3 text-xs text-muted-foreground">
-          Changes to domains apply on the next deployment. The certificate is issued on the first
-          visit, which can take a few seconds.
-        </p>
-      </Panel>
+      <DnsHelp />
     </div>
   );
 }
@@ -380,7 +240,7 @@ export function EnvironmentTab({ app }: { app: Application }) {
                         key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"),
                       })
                     }
-                    className="h-9 w-2/5 min-w-0 rounded-lg border border-input bg-field px-3 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    className="h-9 w-2/5 min-w-0 rounded-lg border border-input bg-field px-3 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     spellCheck={false}
                   />
                   <input
@@ -393,7 +253,7 @@ export function EnvironmentTab({ app }: { app: Application }) {
                       const keep = !e.target.value && !reveal && isSaved(row.key);
                       update(row.id, { value: keep ? null : e.target.value });
                     }}
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-field px-3 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-field px-3 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     spellCheck={false}
                     autoComplete="off"
                   />
@@ -456,7 +316,7 @@ export function EnvironmentTab({ app }: { app: Application }) {
             onChange={(e) => setPaste(e.target.value)}
             rows={10}
             placeholder={"DATABASE_URL=postgres://...\nAPI_KEY=..."}
-            className="w-full rounded-lg border border-input bg-field p-3 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="w-full rounded-lg border border-input bg-field p-3 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
             spellCheck={false}
             autoFocus
           />
@@ -753,7 +613,7 @@ function ReleaseCommand({ app }: { app: Application }) {
               onChange={(e) =>
                 setCommand(RELEASE_PRESETS.find((p) => p.id === e.target.value)?.command ?? "")
               }
-              className="h-9 rounded-lg border border-input bg-field px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="h-9 rounded-lg border border-input bg-field px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               <option value="">{command ? "Custom" : "None"}</option>
               {RELEASE_PRESETS.map((p) => (

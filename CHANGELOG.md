@@ -48,6 +48,13 @@ All notable changes to this project are documented here. The format follows
 - Dashboard reorganised: one summary strip, services grouped by project with live usage, the
   server next to them, then recent deployments.
 - Log viewer with colors, steps you can fold, search, jump to the first error and download.
+- New panel layout: a project has its own menu (services, deployments, domains, databases,
+  monitoring, settings), and a switcher in the top bar opens another project on the same page.
+- Databases and Monitoring can show one project. Each project has a page with all its domains.
+- Deployments are grouped by day, and service cards show what each app and database is linked to.
+- Theme switch in the sidebar and in Settings. The panel follows the system until you pick one.
+- Log colors tell reads, changes, slow answers and failures apart, and a menu keeps only the lines
+  with warnings or errors.
 
 ### Security
 

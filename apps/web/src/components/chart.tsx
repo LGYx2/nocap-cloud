@@ -97,11 +97,11 @@ export function LineChart({
               vectorEffect="non-scaling-stroke"
             />
           ))}
-          <path d={`${line}L${W},${height}L0,${height}Z`} fill="var(--foreground)" opacity="0.07" />
+          <path d={`${line}L${W},${height}L0,${height}Z`} fill="var(--live)" opacity="0.1" />
           <path
             d={line}
             fill="none"
-            stroke="var(--foreground)"
+            stroke="var(--live)"
             strokeWidth="1.75"
             strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"
@@ -120,7 +120,7 @@ export function LineChart({
         {active ? (
           <>
             <span
-              className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-foreground"
+              className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-live"
               style={{ left: `${(x(active.t) / W) * 100}%`, top: y(active.v) }}
             />
             <span

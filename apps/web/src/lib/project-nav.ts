@@ -1,0 +1,19 @@
+/** Pages of one project, as listed in its sidebar. */
+export type ProjectSection =
+  "services" | "deployments" | "domains" | "databases" | "monitoring" | "settings";
+
+/** Which item of the project's menu an address belongs to. */
+export function projectSection(path: string): ProjectSection {
+  if (path.startsWith("/deployments")) return "deployments";
+  if (path.startsWith("/databases")) return "databases";
+  if (path.startsWith("/monitoring")) return "monitoring";
+  if (/^\/projects\/[^/]+\/domains/.test(path)) return "domains";
+  if (/^\/projects\/[^/]+\/settings/.test(path)) return "settings";
+  return "services";
+}
+
+/** Which item of the main menu an address belongs to. */
+export function mainSection(path: string): string {
+  if (path === "/security" || path === "/activity") return "/settings";
+  return `/${path.split("/")[1] ?? ""}`;
+}

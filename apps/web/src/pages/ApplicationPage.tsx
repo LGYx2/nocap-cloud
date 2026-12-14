@@ -5,27 +5,21 @@ import { useState } from "react";
 import { api, DEMO } from "../api";
 import { Dialog } from "../components/dialog";
 import {
-  ActivityIcon,
-  ClockIcon,
-  CommitIcon,
   ExternalLinkIcon,
   GitBranchIcon,
-  GlobeIcon,
   ImageIcon,
-  KeyIcon,
   PlayIcon,
   RefreshIcon,
   RocketIcon,
-  SettingsIcon,
   SpinnerIcon,
   StopIcon,
-  TerminalIcon,
 } from "../components/icons";
-import { ServiceIcon } from "../components/brand";
+import { BrandIcon } from "../components/brand";
+import { DomainLink } from "../components/domains";
 import { MetricsPanel } from "../components/metrics";
-import { StatusBadge } from "../components/status";
+import { StatusText } from "../components/status";
 import { DeploymentLogView, Terminal } from "../components/terminal";
-import { Alert, Button, cn } from "../components/ui";
+import { Alert, Button, buttonLink, cn } from "../components/ui";
 import { timeAgo } from "../lib/format";
 import {
   appLogsQuery,
@@ -33,19 +27,19 @@ import {
   applicationQuery,
   refreshApps,
 } from "../queries";
-import { PageHeader } from "./AppShell";
+import { Page } from "./AppShell";
 import { DomainsTab, EnvironmentTab, SettingsTab } from "./ApplicationTabs";
 import { DeploymentRow } from "../components/deployment-row";
 
 import { APP_TABS, type AppTab } from "./app-tabs";
 
-const TAB_META: Record<AppTab, { label: string; icon: typeof RocketIcon }> = {
-  deployments: { label: "Deployments", icon: RocketIcon },
-  logs: { label: "Logs", icon: TerminalIcon },
-  metrics: { label: "Metrics", icon: ActivityIcon },
-  domains: { label: "Domains", icon: GlobeIcon },
-  environment: { label: "Environment", icon: KeyIcon },
-  settings: { label: "Settings", icon: SettingsIcon },
+const TAB_LABEL: Record<AppTab, string> = {
+  deployments: "Deployments",
+  logs: "Logs",
+  metrics: "Metrics",
+  domains: "Domains",
+  environment: "Environment",
+  settings: "Settings",
 };
 
 const busy = (status: string) => status === "building" || status === "queued";
@@ -82,20 +76,13 @@ export function ApplicationPage() {
     onSuccess: () => refreshApps(appId),
   });
 
-  const crumbs = [
-    { label: "Projects", to: "/projects" },
-    ...(app ? [{ label: app.projectName, to: `/projects/${app.projectId}` }] : []),
-    { label: app?.name ?? "Application" },
-  ];
+  const crumbs = [{ label: app?.name ?? "App" }];
 
   if (error) {
     return (
-      <>
-        <PageHeader crumbs={crumbs} />
-        <main className="mx-auto max-w-6xl px-4 py-8 md:px-8">
-          <Alert>{error.message}</Alert>
-        </main>
-      </>
+      <Page crumbs={crumbs} title="App">
+        <Alert>{error.message}</Alert>
+      </Page>
     );
   }
 
@@ -103,207 +90,137 @@ export function ApplicationPage() {
   const url = app?.domains[0] ? `https://${app.domains[0]}` : null;
 
   return (
-    <>
-      <PageHeader
-        crumbs={crumbs}
-        actions={
-          app ? (
-            <>
-              {url && !DEMO ? (
-                <a
-                  href={url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hidden h-9 items-center gap-2 rounded-lg border bg-background px-3 text-sm font-medium shadow-xs hover:bg-accent sm:inline-flex"
-                >
-                  <ExternalLinkIcon />
-                  Open
-                </a>
-              ) : null}
-              {app.status === "stopped" ? (
+    <Page
+      crumbs={crumbs}
+      heading={
+        app ? (
+          <div className="flex min-w-0 flex-[1_1_20rem] items-center gap-3">
+            {app.stack ? (
+              <BrandIcon name={app.stack} className="size-8" />
+            ) : app.source === "image" ? (
+              <ImageIcon className="size-8 shrink-0 text-muted-foreground" />
+            ) : (
+              <GitBranchIcon className="size-8 shrink-0 text-muted-foreground" />
+            )}
+            <div className="min-w-0">
+              <h1 className="truncate text-2xl font-semibold tracking-tight">{app.name}</h1>
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[13px] text-muted-foreground">
+                <StatusText status={app.status} className="text-foreground" />
+                {app.domains.slice(0, 2).map((domain) => (
+                  <DomainLink key={domain} hostname={domain} className="text-foreground" />
+                ))}
+                {app.domains.length > 2 ? <span>+{app.domains.length - 2}</span> : null}
+                <span>
+                  {app.lastDeployment
+                    ? `Deployed ${timeAgo(app.lastDeployment.createdAt)}`
+                    : "Never deployed"}
+                </span>
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="h-14" />
+        )
+      }
+      actions={
+        app ? (
+          <>
+            {url && !DEMO ? (
+              <a href={url} target="_blank" rel="noreferrer" className={buttonLink}>
+                <ExternalLinkIcon />
+                Open
+              </a>
+            ) : null}
+            {app.status === "stopped" ? (
+              <Button
+                variant="outline"
+                onClick={() => action.mutate("start")}
+                disabled={action.isPending}
+              >
+                <PlayIcon />
+                Start
+              </Button>
+            ) : app.lastDeployment ? (
+              <>
                 <Button
                   variant="outline"
-                  onClick={() => action.mutate("start")}
-                  disabled={action.isPending}
+                  onClick={() => action.mutate("restart")}
+                  disabled={action.isPending || deploying}
+                  title="Restart the running container"
                 >
-                  <PlayIcon />
-                  Start
+                  <RefreshIcon />
+                  Restart
                 </Button>
-              ) : app.lastDeployment ? (
-                <>
-                  <Button
-                    variant="outline"
-                    onClick={() => action.mutate("restart")}
-                    disabled={action.isPending || deploying}
-                    title="Restart the running container"
-                  >
-                    <RefreshIcon />
-                    <span className="hidden sm:inline">Restart</span>
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => action.mutate("stop")}
-                    disabled={action.isPending || deploying || app.status !== "running"}
-                    title="Stop the app"
-                  >
-                    <StopIcon />
-                    <span className="hidden sm:inline">Stop</span>
-                  </Button>
-                </>
-              ) : null}
-              <Button onClick={() => deploy.mutate()} disabled={deploy.isPending || deploying}>
-                {deploying ? <SpinnerIcon /> : <RocketIcon />}
-                {deploying ? "Deploying" : app.lastDeployment ? "Redeploy" : "Deploy"}
-              </Button>
-            </>
-          ) : null
-        }
-      />
-
-      <main className="mx-auto max-w-6xl px-4 py-6 md:px-8 md:py-8">
-        {isPending || !app ? (
-          <div className="h-32 animate-pulse rounded-xl bg-muted/50" aria-busy="true" />
-        ) : (
-          <>
-            {deploy.error || action.error ? (
-              <div className="mb-4">
-                <Alert>{(deploy.error ?? action.error)?.message}</Alert>
-              </div>
+                <Button
+                  variant="outline"
+                  onClick={() => action.mutate("stop")}
+                  disabled={action.isPending || deploying || app.status !== "running"}
+                  title="Stop the app"
+                >
+                  <StopIcon />
+                  Stop
+                </Button>
+              </>
             ) : null}
-
-            <div className="flex flex-wrap items-start gap-4">
-              <ServiceIcon
-                stack={app.stack}
-                className="size-12 rounded-xl"
-                iconClassName="size-6"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-3">
-                  <h1 className="truncate text-2xl font-semibold tracking-tight">{app.name}</h1>
-                  <StatusBadge status={app.status} />
-                </div>
-                <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                  {app.source === "git" ? (
-                    <span className="inline-flex min-w-0 items-center gap-1.5">
-                      <GitBranchIcon className="size-3.5 shrink-0" />
-                      <span className="truncate">{app.repoUrl?.replace(/^https:\/\//, "")}</span>
-                      <span className="rounded border px-1.5 font-mono text-xs">{app.branch}</span>
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 font-mono text-xs">
-                      <ImageIcon className="size-3.5" />
-                      {app.image}
-                    </span>
-                  )}
-                  {app.domains.map((domain) =>
-                    DEMO ? (
-                      <span key={domain} className="inline-flex items-center gap-1.5">
-                        <GlobeIcon className="size-3.5" />
-                        {domain}
-                      </span>
-                    ) : (
-                      <a
-                        key={domain}
-                        href={`https://${domain}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 hover:text-foreground hover:underline"
-                      >
-                        <GlobeIcon className="size-3.5" />
-                        {domain}
-                      </a>
-                    ),
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <dl className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {[
-                {
-                  label: "Last deployment",
-                  value: app.lastDeployment ? timeAgo(app.lastDeployment.createdAt) : "Never",
-                  icon: ClockIcon,
-                },
-                {
-                  label: "Commit",
-                  value:
-                    app.lastDeployment?.commitSha?.slice(0, 7) ??
-                    (app.source === "image" ? "Image" : "None"),
-                  icon: CommitIcon,
-                  mono: true,
-                },
-                { label: "Port", value: String(app.port), icon: TerminalIcon, mono: true },
-                {
-                  label: "Domains",
-                  value: app.domains.length ? String(app.domains.length) : "None",
-                  icon: GlobeIcon,
-                },
-              ].map((item) => (
-                <div key={item.label} className="rounded-2xl border bg-card p-4 shadow-xs">
-                  <dt className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                    <item.icon className="size-3.5" />
-                    {item.label}
-                  </dt>
-                  <dd
-                    className={cn(
-                      "mt-1.5 truncate text-lg font-semibold tracking-tight",
-                      item.mono && "font-mono",
-                    )}
-                  >
-                    {item.value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-
-            <div
-              role="tablist"
-              aria-label="Application sections"
-              className="mt-8 flex w-fit max-w-full gap-1 overflow-x-auto rounded-2xl border bg-muted/50 p-1"
-            >
-              {APP_TABS.map((name) => {
-                const meta = TAB_META[name];
-                const active = tab === name;
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setTab(name)}
-                    className={cn(
-                      "inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-sm font-medium transition-all",
-                      active
-                        ? "bg-card text-foreground shadow-sm ring-1 ring-border"
-                        : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
-                    )}
-                  >
-                    <meta.icon className="size-3.5" />
-                    {meta.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-6" role="tabpanel">
-              {tab === "deployments" ? (
-                <DeploymentsTab app={app} onDeploy={() => deploy.mutate()} />
-              ) : tab === "logs" ? (
-                <LogsTab app={app} />
-              ) : tab === "metrics" ? (
-                <MetricsPanel targetId={app.id} uptime />
-              ) : tab === "domains" ? (
-                <DomainsTab app={app} />
-              ) : tab === "environment" ? (
-                <EnvironmentTab app={app} />
-              ) : (
-                <SettingsTab app={app} />
-              )}
-            </div>
+            <Button onClick={() => deploy.mutate()} disabled={deploy.isPending || deploying}>
+              {deploying ? <SpinnerIcon /> : <RocketIcon />}
+              {deploying ? "Deploying" : app.lastDeployment ? "Redeploy" : "Deploy"}
+            </Button>
           </>
-        )}
-      </main>
+        ) : null
+      }
+    >
+      {isPending || !app ? (
+        <div className="h-32 animate-pulse rounded-2xl bg-muted/50" aria-busy="true" />
+      ) : (
+        <>
+          {deploy.error || action.error ? (
+            <div className="mb-4">
+              <Alert>{(deploy.error ?? action.error)?.message}</Alert>
+            </div>
+          ) : null}
+
+          <div
+            role="tablist"
+            aria-label="Application sections"
+            className="flex gap-[22px] overflow-x-auto overflow-y-hidden border-b"
+          >
+            {APP_TABS.map((name) => (
+              <button
+                key={name}
+                type="button"
+                role="tab"
+                aria-selected={tab === name}
+                onClick={() => setTab(name)}
+                className={cn(
+                  "h-11 shrink-0 border-b-2 text-sm transition-colors focus-visible:outline-offset-[-2px]",
+                  tab === name
+                    ? "border-foreground font-semibold"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {TAB_LABEL[name]}
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-6" role="tabpanel">
+            {tab === "deployments" ? (
+              <DeploymentsTab app={app} onDeploy={() => deploy.mutate()} />
+            ) : tab === "logs" ? (
+              <LogsTab app={app} />
+            ) : tab === "metrics" ? (
+              <MetricsPanel targetId={app.id} uptime />
+            ) : tab === "domains" ? (
+              <DomainsTab app={app} />
+            ) : tab === "environment" ? (
+              <EnvironmentTab app={app} />
+            ) : (
+              <SettingsTab app={app} />
+            )}
+          </div>
+        </>
+      )}
 
       {app ? (
         <Dialog
@@ -318,7 +235,35 @@ export function ApplicationPage() {
           ) : null}
         </Dialog>
       ) : null}
-    </>
+    </Page>
+  );
+}
+
+/** Where the code comes from, and what starts a deployment. */
+function DeploysFrom({ app }: { app: Application }) {
+  if (app.source === "image") {
+    return (
+      <p className="text-sm break-words text-muted-foreground">
+        Runs the image <span className="font-mono text-xs text-foreground">{app.image}</span>.
+        Deploy again to pull its latest version.
+      </p>
+    );
+  }
+  const repo = app.repoUrl?.replace(/^https:\/\//, "").replace(/\.git$/, "");
+  const branch = <span className="font-mono text-xs text-foreground">{app.branch}</span>;
+  return (
+    <p className="text-sm break-words text-muted-foreground">
+      {app.autoDeploy && app.gitProvider ? (
+        <>
+          A push to {branch} in <span className="text-foreground">{repo}</span> deploys {app.name}.
+        </>
+      ) : (
+        <>
+          Deploys {branch} from <span className="text-foreground">{repo}</span>.
+        </>
+      )}{" "}
+      The live version keeps running until the new one answers.
+    </p>
   );
 }
 
@@ -350,7 +295,8 @@ function DeploymentsTab({ app, onDeploy }: { app: Application; onDeploy: () => v
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      <DeploysFrom app={app} />
       {active ? (
         <section>
           <div className="mb-3 flex items-center justify-between">
@@ -366,15 +312,17 @@ function DeploymentsTab({ app, onDeploy }: { app: Application; onDeploy: () => v
         </section>
       ) : null}
 
-      <section className="space-y-2">
+      <ul className="divide-y rounded-2xl border bg-card px-5 py-1">
         {deployments.map((d) => (
-          <DeploymentRow key={d.id} deployment={d} showApp={false} card />
+          <li key={d.id}>
+            <DeploymentRow deployment={d} showApp={false} />
+          </li>
         ))}
-      </section>
-      <p className="text-xs text-muted-foreground">
-        Click a deployment to see its full build log. Older deployments are kept for reference.{" "}
-        <Link to="/deployments" className="underline">
-          All deployments
+      </ul>
+      <p className="text-[13px] text-muted-foreground">
+        Click a deployment to see its full build log.{" "}
+        <Link to="/deployments" search={{ project: app.projectId }} className="underline">
+          All deployments in {app.projectName}
         </Link>
       </p>
     </div>

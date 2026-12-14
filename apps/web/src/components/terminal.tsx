@@ -1,7 +1,7 @@
 import type { DeploymentLog } from "@nocap/shared";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import type { Token, TokenKind } from "../lib/highlight";
+import type { LineKind, Token, TokenKind } from "../lib/highlight";
 import { type LogLine, parseLog, type Section } from "../lib/log-sections";
 import { refreshApps } from "../queries";
 import { CheckIcon, ChevronRightIcon, DownloadIcon, SearchIcon, SpinnerIcon, XIcon } from "./icons";
@@ -12,11 +12,19 @@ const TOKEN_CLASS: Record<TokenKind, string> = {
   link: "text-term-info underline decoration-term-info/40 underline-offset-2",
   accent: "text-term-accent",
   info: "text-term-info",
-  ok: "text-term-info",
+  ok: "text-term-ok",
   warn: "text-term-warn",
   error: "text-term-error font-medium",
   string: "text-term-string",
 };
+
+/** Which lines each choice in the log's level menu keeps. */
+const LEVELS = {
+  all: ["plain", "step", "step-failed", "step-done", "warn", "error"],
+  warn: ["warn", "error"],
+  error: ["error"],
+} satisfies Record<string, LineKind[]> as Record<"all" | "warn" | "error", LineKind[]>;
+type Level = keyof typeof LEVELS;
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -56,7 +64,7 @@ function Row({ line, query }: { line: LogLine; query: RegExp | null }) {
 function StatusMark({ status }: { status: Section["status"] }) {
   if (status === "running") return <SpinnerIcon className="size-3.5 text-term-accent" />;
   if (status === "failed") return <XIcon className="size-3.5 text-term-error" />;
-  return <CheckIcon className="size-3.5 text-term-info" />;
+  return <CheckIcon className="size-3.5 text-term-ok" />;
 }
 
 function HeaderButton({
@@ -110,6 +118,7 @@ export function Terminal({
   const opened = useRef(false);
   const wasLive = useRef(live);
   const [search, setSearch] = useState("");
+  const [level, setLevel] = useState<Level>("all");
   const [toggled, setToggled] = useState<Record<number, boolean>>({});
   const [copied, setCopied] = useState(false);
 
@@ -152,11 +161,11 @@ export function Terminal({
 
   const matches = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    if (!needle) return null;
+    if (!needle && level === "all") return null;
     return log.sections
       .flatMap((s) => s.lines)
-      .filter((l) => l.text.toLowerCase().includes(needle));
-  }, [log, search]);
+      .filter((l) => LEVELS[level].includes(l.kind) && l.text.toLowerCase().includes(needle));
+  }, [log, search, level]);
 
   function download() {
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
@@ -168,8 +177,8 @@ export function Terminal({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-white/10 bg-terminal font-mono text-[12.5px] text-term-fg shadow-sm">
-      <div className="flex items-center gap-2 border-b border-white/[0.08] bg-terminal-bar py-1 pr-1.5 pl-3">
+    <div className="overflow-hidden rounded-xl border border-term-line bg-terminal font-mono text-[12.5px] text-term-fg">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-term-line bg-terminal-bar py-1 pr-1.5 pl-3">
         <span className="inline-flex min-w-0 items-center gap-2 text-term-dim">
           {live ? (
             <span className="relative inline-flex size-2 shrink-0" aria-hidden="true">
@@ -183,7 +192,7 @@ export function Terminal({
                 failedBuild
                   ? "bg-term-error"
                   : log.result?.kind === "done"
-                    ? "bg-term-info"
+                    ? "bg-term-ok"
                     : "bg-white/25",
               )}
               aria-hidden="true"
@@ -192,7 +201,17 @@ export function Terminal({
           <span className="truncate">{title}</span>
         </span>
 
-        <label className="ml-auto flex h-7 items-center gap-1.5 rounded-md bg-white/[0.06] px-2 text-term-dim focus-within:bg-white/10 focus-within:text-term-fg">
+        <select
+          value={level}
+          onChange={(e) => setLevel(e.target.value as Level)}
+          aria-label="Show"
+          className="ml-auto h-7 rounded-md border-0 bg-white/[0.06] px-1.5 text-term-dim outline-none hover:text-term-fg [&>option]:bg-terminal-bar [&>option]:text-term-fg"
+        >
+          <option value="all">All lines</option>
+          <option value="warn">Warnings and errors</option>
+          <option value="error">Errors</option>
+        </select>
+        <label className="flex h-7 items-center gap-1.5 rounded-md bg-white/[0.06] px-2 text-term-dim focus-within:bg-white/10 focus-within:text-term-fg">
           <SearchIcon className="size-3.5 shrink-0" />
           <input
             value={search}
@@ -219,6 +238,7 @@ export function Terminal({
             type="button"
             onClick={() => {
               setSearch("");
+              setLevel("all");
               const target = log.errors.find((n) => n !== log.result?.n) ?? log.errors[0];
               if (target) scrollToLine(target);
             }}
@@ -268,7 +288,9 @@ export function Terminal({
           <p className="px-4 py-1 text-term-dim">{empty}</p>
         ) : matches ? (
           matches.length === 0 ? (
-            <p className="px-4 py-1 text-term-dim">No lines match “{search.trim()}”.</p>
+            <p className="px-4 py-1 text-term-dim">
+              {search.trim() ? `No lines match “${search.trim()}”.` : "No lines of this kind."}
+            </p>
           ) : (
             matches.map((line) => <Row key={line.n} line={line} query={query} />)
           )
@@ -286,7 +308,7 @@ export function Terminal({
                     disabled={noLines}
                     className={cn(
                       "flex w-full items-center gap-2 py-1 pr-4 text-left transition-colors enabled:hover:bg-white/[0.04]",
-                      index > 0 && "border-t border-white/[0.06]",
+                      index > 0 && "border-t border-term-line",
                     )}
                   >
                     <span className="flex w-12 shrink-0 justify-end pr-2">
@@ -333,7 +355,7 @@ export function Terminal({
             className={cn(
               "mx-3 mt-2 mb-1 flex items-center gap-2 rounded-lg px-3 py-2 font-sans text-sm font-medium",
               log.result.kind === "done"
-                ? "bg-term-info/12 text-term-info"
+                ? "bg-term-ok/12 text-term-ok"
                 : "bg-term-error/12 text-term-error",
             )}
           >
