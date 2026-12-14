@@ -226,24 +226,14 @@ fi
 chmod 600 "$INSTALL_DIR/.env"
 
 # ---------------------------------------------------------------- who can reach the panel
-first_devices=0
-if [ "$existing" -eq 0 ] || [ -n "$ACCESS" ]; then
-  if [ -z "$ACCESS" ]; then
-    ACCESS="vpn"
-    if NOCAP_NO_RESTART=1 "$CLI" access vpn; then
-      first_devices=1
-    else
-      warn "Continuing without the VPN. The panel opens through an SSH tunnel."
-      ACCESS="ssh"
-    fi
-  fi
-  if [ "$ACCESS" = "vpn" ] && [ "$first_devices" -eq 0 ]; then
-    NOCAP_NO_RESTART=1 "$CLI" access vpn
-    "$CLI" vpn list | grep -q . || first_devices=1
-  elif [ "$ACCESS" != "vpn" ]; then
-    NOCAP_NO_RESTART=1 "$CLI" access "$ACCESS" "$DOMAIN"
+# Also when an earlier try stopped before this point.
+if [ -z "$ACCESS" ] && ! grep -q '^NOCAP_ACCESS=' "$INSTALL_DIR/.env"; then
+  if NOCAP_NO_RESTART=1 "$CLI" access vpn; then :; else
+    warn "Continuing without the VPN. The panel opens through an SSH tunnel."
+    ACCESS="ssh"
   fi
 fi
+[ -z "$ACCESS" ] || NOCAP_NO_RESTART=1 "$CLI" access "$ACCESS" "$DOMAIN"
 
 # ---------------------------------------------------------------- start
 info "Downloading images"
@@ -262,7 +252,7 @@ until curl -fsS "$HEALTH_URL" >/dev/null 2>&1; do
 done
 
 printf '\n%sNocap Cloud %s is running.%s\n\n' "$BOLD" "$VERSION" "$RESET"
-if [ "$first_devices" -eq 1 ]; then
+if grep -q "^NOCAP_ACCESS='vpn'" "$INSTALL_DIR/.env" && ! "$CLI" vpn list | grep -q .; then
   "$CLI" vpn add phone qr
   "$CLI" vpn add computer text
 fi

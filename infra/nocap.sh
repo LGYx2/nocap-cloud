@@ -162,9 +162,11 @@ EOF
 }
 
 vpn_reload() {
-  tmp=$(mktemp)
-  wg-quick strip "$WG_IF" > "$tmp"
-  wg syncconf "$WG_IF" "$tmp"
+  # Next to the settings: newer Ubuntu versions do not let wg read files anywhere else.
+  tmp="/etc/wireguard/$WG_IF.sync"
+  (umask 077; wg-quick strip "$WG_IF" > "$tmp")
+  # A restart does the same, but drops the open connections for a moment.
+  wg syncconf "$WG_IF" "$tmp" 2>/dev/null || systemctl restart "wg-quick@$WG_IF"
   rm -f "$tmp"
 }
 

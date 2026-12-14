@@ -74,7 +74,7 @@ step "A device on the VPN"
 nocap vpn add probe text > /tmp/probe.txt
 probe_address=$(sed -n 's/^Address = //p' /tmp/probe.txt)
 sed -n '/^\[Interface\]/,/^AllowedIPs/p' /tmp/probe.txt | grep -v '^Address' \
-  | sed 's/^Endpoint = .*/Endpoint = 10.99.0.1:51820/' > /tmp/probe.conf
+  | sed 's/^Endpoint = .*/Endpoint = 10.99.0.1:51820/' > /etc/wireguard/probe.conf
 ip netns add probe
 ip link add probe0 type veth peer name probe1
 ip link set probe1 netns probe
@@ -85,14 +85,14 @@ must_not "without the VPN, a neighbour cannot reach the panel" sh -c \
   'ip -n probe route replace 10.86.0.1/32 via 10.99.0.1 && ip netns exec probe curl -fsS --max-time 5 http://10.86.0.1:3000/api/health'
 ip -n probe route del 10.86.0.1/32
 ip -n probe link add wg0 type wireguard
-ip netns exec probe wg setconf wg0 /tmp/probe.conf
+ip netns exec probe wg setconf wg0 /etc/wireguard/probe.conf
 ip -n probe addr add "$probe_address" dev wg0
 ip -n probe link set wg0 up
 ip -n probe route add 10.86.0.1/32 dev wg0
 must "with the VPN, it opens" ip netns exec probe curl -fsS --max-time 10 http://10.86.0.1:3000/api/health
 nocap vpn remove probe >/dev/null
 must_not "a removed device is out" ip netns exec probe curl -fsS --max-time 5 http://10.86.0.1:3000/api/health
-rm -f /tmp/probe.txt /tmp/probe.conf
+rm -f /tmp/probe.txt /etc/wireguard/probe.conf
 
 # ---------------------------------------------------------------- use it
 step "Set up and deploy"

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answerOnlyOnOwnNetwork } from "../src/own-network";
-import { DockerCliRuntime, projectNetwork } from "../src/runtime";
+import { DockerCliRuntime, envFlags, forContainer, projectNetwork } from "../src/runtime";
 import { admin, confirm, createTestApp, sessionCookie, type TestContext } from "./helpers";
 
 let t: TestContext;
@@ -150,4 +150,10 @@ describe("the files a build can read", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+});
+
+it("keeps an app's variables from steering the docker command", () => {
+  const env = { API_KEY: "s3cret", DOCKER_HOST: "tcp://elsewhere:2375" };
+  expect(envFlags(env)).toEqual(["--env", "API_KEY", "--env", "DOCKER_HOST=tcp://elsewhere:2375"]);
+  expect(forContainer(env)).toEqual({ API_KEY: "s3cret" });
 });

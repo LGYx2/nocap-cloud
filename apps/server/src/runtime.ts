@@ -142,6 +142,21 @@ function dockerEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 /** Short ids keep container and router names readable: nocap-1a2b3c4d. */
 export const short = (id: string) => id.replaceAll("-", "").slice(0, 8);
 
+/** Names the docker command itself reads. An app may use them too, without steering the command. */
+const READ_BY_DOCKER = /^(DOCKER_|BUILDX_|BUILDKIT_)|^(PATH|HOME|SYSTEMROOT)$/i;
+
+/**
+ * `--env NAME` with no value copies NAME from the environment of the docker command, so values
+ * never appear in the process list or in a file on disk.
+ */
+export const envFlags = (env: Record<string, string>) =>
+  Object.entries(env).flatMap(([name, value]) => [
+    "--env",
+    READ_BY_DOCKER.test(name) ? `${name}=${value}` : name,
+  ]);
+export const forContainer = (env: Record<string, string>) =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => !READ_BY_DOCKER.test(name)));
+
 const PROJECT_PREFIX = "nocapcloud-";
 /**
  * Each project has its own network, so its apps and databases cannot reach those of another.
@@ -331,12 +346,10 @@ export class DockerCliRuntime implements Runtime {
     }
     if (options.cpus) args.push("--cpus", String(options.cpus));
     for (const [key, value] of Object.entries(labels)) args.push("--label", `${key}=${value}`);
-    // `-e NAME` with no value copies NAME from the environment of the docker command itself,
-    // so values never appear in the process list or in a file on disk.
-    for (const key of Object.keys(options.env)) args.push("--env", key);
+    args.push(...envFlags(options.env));
     args.push(options.image);
 
-    const env = dockerEnv(options.env);
+    const env = dockerEnv(forContainer(options.env));
     const id = (await exec(this.docker, args, { log, env, timeoutMs: 120_000 })).trim();
     return id.slice(0, 12);
   }
@@ -402,10 +415,14 @@ export class DockerCliRuntime implements Runtime {
       ...HARDENING,
     ];
     args.push("--label", "nocap.release=true");
-    for (const key of Object.keys(options.env)) args.push("--env", key);
+    args.push(...envFlags(options.env));
     args.push("--entrypoint", "sh", options.image, "-c", options.command);
     try {
-      await exec(this.docker, args, { log, env: dockerEnv(options.env), timeoutMs: 15 * 60_000 });
+      await exec(this.docker, args, {
+        log,
+        env: dockerEnv(forContainer(options.env)),
+        timeoutMs: 15 * 60_000,
+      });
     } catch (err) {
       // On a timeout the docker command is killed but the container keeps going; stop it.
       await exec(this.docker, ["rm", "--force", options.name]).catch(() => undefined);
@@ -432,11 +449,11 @@ export class DockerCliRuntime implements Runtime {
       "--volume",
       `${options.volume}:${options.dataPath}`,
     ];
-    for (const key of Object.keys(options.env)) args.push("--env", key);
+    args.push(...envFlags(options.env));
     args.push(options.image, ...(options.command ?? []));
     const id = await exec(this.docker, args, {
       log,
-      env: dockerEnv(options.env),
+      env: dockerEnv(forContainer(options.env)),
       timeoutMs: 120_000,
     });
     return id.trim().slice(0, 12);
