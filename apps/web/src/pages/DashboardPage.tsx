@@ -19,6 +19,7 @@ import {
 import { percent } from "../components/metrics";
 import { Meter, StatusDot } from "../components/status";
 import { Alert, cn } from "../components/ui";
+import { UpdateNotice } from "../components/update-notice";
 import { formatBytes, formatUptime, greeting, timeAgo } from "../lib/format";
 import { meQuery, monitoringQuery, overviewQuery } from "../queries";
 import { PageHeader } from "./AppShell";
@@ -256,6 +257,7 @@ export function DashboardPage() {
             <Alert>{error.message}</Alert>
           </div>
         ) : null}
+        <UpdateNotice className="mb-5" />
 
         {isPending || !data ? (
           <div className="grid gap-4" aria-busy="true">

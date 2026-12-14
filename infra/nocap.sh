@@ -41,6 +41,8 @@ Nocap Cloud on this server
   nocap vpn remove <name>         Remove a device, for example a lost phone
   nocap webhooks <domain>|auto    Let GitHub, GitLab and CI reach only the webhooks
   nocap webhooks off              Close them again
+  nocap update                    Install the latest version, after a backup
+  nocap rollback                  Go back to the version and data from before the last update
   nocap reset-access              Locked out: new password, and clear passkeys and codes
 EOF
 }
@@ -342,6 +344,46 @@ EOF
   printf '\n  See this again: sudo nocap guide\n\n'
 }
 
+wait_for_panel() {
+  tries=0
+  until curl -fsS "$PANEL/api/health" 2>/dev/null | grep -qF "\"version\":\"$1\""; do
+    tries=$((tries + 1))
+    [ "$tries" -le 60 ] || return 1
+    sleep 2
+  done
+}
+
+# The panel's database changes with an update, so going back needs both: the old version and the
+# data from that moment.
+rollback() {
+  previous="$INSTALL_DIR/previous"
+  [ -f "$previous/database.dump" ] || fatal "There is no earlier version to go back to"
+  version=$(sed -n 's/^NOCAP_VERSION=//p' "$previous/.env" | tr -d "'")
+  if [ "${1:-}" != "--yes" ]; then
+    saved=$(date -r "$previous/database.dump" '+%Y-%m-%d %H:%M')
+    printf 'Go back to %s, with its data from %s?\n' "$version" "$saved"
+    printf 'What you changed in the panel since then is lost. Your apps and their databases stay as they are. [y/N] '
+    read -r answer < /dev/tty
+    case "$answer" in y|Y|yes|YES) ;; *) exit 1 ;; esac
+  fi
+
+  info "Going back to $version"
+  docker rm -f nocap >/dev/null 2>&1 || true
+  for file in .env docker-compose.yml install.sh; do cp -p "$previous/$file" "$INSTALL_DIR/$file"; done
+  compose up -d --wait postgres >/dev/null 2>&1 || fatal "The database does not start"
+  docker exec nocap-postgres dropdb -U nocap --force --if-exists nocap
+  docker exec nocap-postgres createdb -U nocap nocap
+  docker exec -i nocap-postgres pg_restore -U nocap -d nocap --exit-on-error < "$previous/database.dump"
+  compose up -d --remove-orphans
+  wait_for_panel "$version" || fatal "The panel did not start. Check: docker logs nocap"
+  cp "$previous/nocap.sh" /usr/local/bin/nocap.tmp
+  chmod 755 /usr/local/bin/nocap.tmp
+  mv /usr/local/bin/nocap.tmp /usr/local/bin/nocap
+  rm -rf "$previous"
+  info "Nocap Cloud $version is running again."
+  exit 0
+}
+
 case "${1:-}" in ""|help|-h|--help) usage; exit 0 ;; esac
 [ "$(id -u)" -eq 0 ] || fatal "Run with sudo, for example: sudo nocap guide"
 [ -f "$ENV_FILE" ] || fatal "Nocap Cloud is not installed in $INSTALL_DIR"
@@ -352,6 +394,10 @@ case "$command" in
   guide) guide ;;
   access) set_access "$@"; [ "${NOCAP_NO_RESTART:-0}" = "1" ] || guide ;;
   webhooks) set_webhooks "$@" ;;
+  # The installer does the update: it checks signatures, saves the data and goes back on failure.
+  # exec, because it also replaces this file.
+  update) exec sh "$INSTALL_DIR/install.sh" --update "$@" ;;
+  rollback) rollback "$@" ;;
   reset-access) docker exec nocap node dist/index.js reset-access ;;
   vpn)
     action="${1:-}"

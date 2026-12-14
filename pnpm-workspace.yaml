@@ -4,3 +4,8 @@ packages:
 
 onlyBuiltDependencies:
   - esbuild
+
+# Fixed versions of packages that others still ask for by an older number. Remove a line when
+# `pnpm why <package>` shows the fixed version without it.
+overrides:
+  cross-spawn@7: ^7.1.1

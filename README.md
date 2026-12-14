@@ -150,6 +150,9 @@ The panel controls your server, so it protects itself:
 - **Projects are separate.** Each has its own network, so an app cannot reach the databases or apps
   of another project, nor the panel. Apps can get a memory and CPU limit under **Settings**.
 
+- **Signed releases.** The installer only accepts files and images signed by this repository's release
+  workflow. See [Updates](docs/updates.md).
+
 **Locked out?** On the server, this makes a new password, and clears passkeys, two-factor codes,
 the address list and all sessions:
 

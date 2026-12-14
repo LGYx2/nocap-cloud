@@ -5,7 +5,8 @@ name: nocapcloud
 
 services:
   nocap:
-    image: ghcr.io/lgyx2/nocap:${NOCAP_VERSION:?set NOCAP_VERSION in .env}
+    # install.sh sets NOCAP_IMAGE to the exact build whose signature it checked.
+    image: ${NOCAP_IMAGE:-ghcr.io/lgyx2/nocap:${NOCAP_VERSION:?set NOCAP_VERSION in .env}}
     container_name: nocap
     restart: unless-stopped
     environment:
@@ -21,6 +22,8 @@ services:
       NOCAP_DOMAIN: ${NOCAP_DOMAIN:-}
       NOCAP_HOOKS_DOMAIN: ${NOCAP_HOOKS_DOMAIN:-}
       NOCAP_SERVER_IP: ${NOCAP_SERVER_IP:-}
+      # Once a day the panel asks GitHub for the list of releases. "false" in .env turns it off.
+      NOCAP_UPDATE_CHECK: ${NOCAP_UPDATE_CHECK:-true}
     volumes:
       - guard-panel:/run/nocap-guard/panel
       - nocap-data:/app/data
@@ -49,7 +52,7 @@ services:
   # The only container with the Docker socket, which is as good as root on the server. It has no
   # network: the panel and Traefik each get a socket of their own, with only the calls they need.
   guard:
-    image: ghcr.io/lgyx2/nocap:${NOCAP_VERSION}
+    image: ${NOCAP_IMAGE:-ghcr.io/lgyx2/nocap:${NOCAP_VERSION}}
     container_name: nocap-guard
     restart: unless-stopped
     command: ["node", "--enable-source-maps", "dist/guard.js"]
