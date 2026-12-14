@@ -89,6 +89,18 @@ export const applicationUpdateSchema = z.object({
     .regex(/^[^\n\r\0]*$/, { error: "Use one line. Join commands with &&" })
     .transform((value) => (value === "" ? null : value))
     .nullish(),
+  /** Null removes the limit. */
+  memoryMb: z
+    .number({ error: "Enter a number of MB" })
+    .int({ error: "Use a whole number" })
+    .min(16, { error: "At least 16 MB" })
+    .max(4_000_000)
+    .nullish(),
+  cpus: z
+    .number({ error: "Enter a number of cores, like 0.5" })
+    .min(0.05, { error: "At least 0.05" })
+    .max(1024)
+    .nullish(),
 });
 export type ApplicationUpdate = z.input<typeof applicationUpdateSchema>;
 
@@ -109,6 +121,9 @@ export interface Application {
   port: number;
   /** Runs in the new version before traffic moves to it, for migrations. */
   releaseCommand: string | null;
+  /** Limits for its container, or null for none. */
+  memoryMb: number | null;
+  cpus: number | null;
   /** Language or framework, found in the repository or read from the image name. */
   stack: StackId | null;
   status: AppStatus;

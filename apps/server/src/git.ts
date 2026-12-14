@@ -76,6 +76,16 @@ export function repoFullName(url: string): string {
     .replace(/\/+$/, "");
 }
 
+/** Addresses that only work on the VPN, through a tunnel or at home. */
+function isPrivateHost(host: string): boolean {
+  return (
+    host === "localhost" ||
+    /^(127|10)\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  );
+}
+
 export class GitService {
   private readonly pending = new Map<
     string,
@@ -95,6 +105,9 @@ export class GitService {
   async panelSettings(): Promise<PanelSettings> {
     return {
       panelUrl: await this.panelUrl(),
+      hooksUrl: await this.hooksUrl(),
+      access: this.config.NOCAP_ACCESS ?? null,
+      serverIp: this.config.NOCAP_SERVER_IP || null,
       version: this.config.NOCAP_VERSION,
       secretConfigured: Boolean(this.config.NOCAP_SECRET),
       dockerNetwork: this.config.DOCKER_NETWORK,
@@ -107,11 +120,21 @@ export class GitService {
     return this.config.NOCAP_DOMAIN ? `https://${this.config.NOCAP_DOMAIN}` : null;
   }
 
-  /** The panel's own hostname. No app may take it, or it could answer in the panel's place. */
-  async panelHost(): Promise<string | null> {
-    if (this.config.NOCAP_DOMAIN) return this.config.NOCAP_DOMAIN.toLowerCase();
+  /** Where GitHub, GitLab and CI jobs reach webhooks. Null when the internet cannot. */
+  async hooksUrl(): Promise<string | null> {
+    if (this.config.NOCAP_HOOKS_DOMAIN) return `https://${this.config.NOCAP_HOOKS_DOMAIN}`;
     const url = await this.panelUrl();
-    return url ? new URL(url).hostname.toLowerCase() : null;
+    return url && !isPrivateHost(new URL(url).hostname) ? url : null;
+  }
+
+  /** The panel's own hostnames. No app may take one, or it could answer in the panel's place. */
+  async panelHosts(): Promise<string[]> {
+    const url = await this.panelUrl();
+    return [
+      this.config.NOCAP_DOMAIN,
+      this.config.NOCAP_HOOKS_DOMAIN,
+      url ? new URL(url).hostname : null,
+    ].flatMap((host) => (host ? [host.toLowerCase()] : []));
   }
 
   async setPanelUrl(url: string | null): Promise<void> {
@@ -188,12 +211,19 @@ export class GitService {
     for (const [key, value] of this.pending) if (value.expires < now) this.pending.delete(key);
     this.pending.set(state, { providerId, panelUrl, expires: now + STATE_TTL });
     await this.setPanelUrl(panelUrl);
+    const hooksUrl = await this.hooksUrl();
+    if (!hooksUrl) {
+      throw new HttpError(
+        400,
+        "GitHub cannot reach this panel, because it is private. On the server, run: sudo nocap webhooks auto",
+      );
+    }
 
     const host = new URL(panelUrl).hostname.replace(/[^a-z0-9-]/gi, "-").slice(0, 20);
     const manifest = {
       name: `Nocap ${host} ${randomBytes(2).toString("hex")}`,
       url: panelUrl,
-      hook_attributes: { url: `${panelUrl}/api/webhooks/github/${providerId}`, active: true },
+      hook_attributes: { url: `${hooksUrl}/api/webhooks/github/${providerId}`, active: true },
       redirect_url: `${panelUrl}/api/git-providers/github/callback`,
       setup_url: `${panelUrl}/api/git-providers/github/setup`,
       setup_on_update: true,
@@ -360,17 +390,17 @@ export class GitService {
   /** Adds the push webhook to a GitLab project. Best effort: returns false when it cannot. */
   async gitlabAddHook(providerId: string, fullName: string): Promise<boolean> {
     const row = await this.row(providerId);
-    const panelUrl = await this.panelUrl();
-    if (row.type !== "gitlab" || !panelUrl) return false;
+    const hooksUrl = await this.hooksUrl();
+    if (row.type !== "gitlab" || !hooksUrl) return false;
     const cfg = this.read<GitlabConfig>(row);
     try {
       await this.gitlabApi(cfg, `/projects/${encodeURIComponent(fullName)}/hooks`, {
         method: "POST",
         body: JSON.stringify({
-          url: `${panelUrl}/api/webhooks/gitlab/${row.id}`,
+          url: `${hooksUrl}/api/webhooks/gitlab/${row.id}`,
           token: cfg.webhookSecret,
           push_events: true,
-          enable_ssl_verification: panelUrl.startsWith("https://"),
+          enable_ssl_verification: hooksUrl.startsWith("https://"),
         }),
       });
       return true;

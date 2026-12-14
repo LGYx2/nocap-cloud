@@ -11,7 +11,7 @@ import { CopyButton, Panel } from "../components/panel";
 import { Alert, Button, Field } from "../components/ui";
 import { formatDate, timeAgo } from "../lib/format";
 import { addPasskey, passkeyError, passkeysSupported } from "../lib/passkeys";
-import { accessQuery, queryClient, securityQuery } from "../queries";
+import { accessQuery, queryClient, securityQuery, settingsQuery } from "../queries";
 import { PageHeader } from "./AppShell";
 
 const refresh = () => queryClient.invalidateQueries({ queryKey: securityQuery.queryKey });
@@ -58,6 +58,7 @@ export function SecurityPage() {
             <CodesPanel security={security} onCodes={setCodes} />
             <PasswordPanel />
             <SessionsPanel security={security} />
+            <ReachPanel />
             <AccessPanel />
           </div>
         )}
@@ -472,6 +473,57 @@ function SessionsPanel({ security }: { security: SecurityOverview }) {
 }
 
 // ---------------------------------------------------------------- allowed addresses
+
+const REACH = {
+  vpn: "Only devices on the VPN reach this panel. Your apps stay public.",
+  ssh: "Only an SSH tunnel reaches this panel. Your apps stay public.",
+  public: "Anyone can open the sign-in page. Your apps are public too.",
+};
+
+/** The server decides this, not the panel, so here are the commands to run there. */
+function ReachPanel() {
+  const { data: settings } = useQuery(settingsQuery);
+  if (!settings?.access) return null;
+  const tunnel = `ssh -L 3000:localhost:3000 root@${settings.serverIp ?? "your-server"}`;
+  const commands: Array<[string, string]> = [
+    ...(settings.access === "vpn"
+      ? ([
+          ["Add a phone or computer (shows a QR code)", "sudo nocap vpn add my-phone"],
+          ["Remove a lost device", "sudo nocap vpn remove my-phone"],
+          ["Open to the internet on your domain", "sudo nocap access public panel.example.com"],
+        ] as Array<[string, string]>)
+      : ([["Close it to the internet, and use a VPN", "sudo nocap access vpn"]] as Array<
+          [string, string]
+        >)),
+    ...(settings.hooksUrl
+      ? []
+      : ([["Let GitHub and GitLab deliver pushes", "sudo nocap webhooks auto"]] as Array<
+          [string, string]
+        >)),
+    ["If nothing else works, run this on your computer, then open localhost:3000", tunnel],
+  ];
+
+  return (
+    <Panel
+      title="How this panel is reached"
+      description={`${REACH[settings.access]} To change it, run these on the server.`}
+    >
+      <ul className="flex flex-col gap-4">
+        {commands.map(([label, command]) => (
+          <li key={command}>
+            <p className="text-sm">{label}</p>
+            <div className="mt-1.5 flex items-center gap-2">
+              <code className="min-w-0 flex-1 overflow-x-auto rounded-lg border bg-muted/40 px-3 py-2 font-mono text-xs whitespace-nowrap">
+                {command}
+              </code>
+              <CopyButton value={command} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
 
 function AccessPanel() {
   const { data: access, error } = useQuery(accessQuery);

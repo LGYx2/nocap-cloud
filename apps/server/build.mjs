@@ -1,4 +1,5 @@
-// Bundles the server, the workspace packages and all pure-JS dependencies into dist/index.js.
+// Bundles the server, the workspace packages and all pure-JS dependencies into dist/index.js, and
+// the Docker guard, which runs on its own, into dist/guard.js.
 // Only native modules stay external; the Docker image installs just those, which keeps it small.
 import { build } from "esbuild";
 
@@ -6,8 +7,8 @@ import { build } from "esbuild";
 export const external = ["@node-rs/argon2", "pino-pretty"];
 
 await build({
-  entryPoints: ["src/index.ts"],
-  outfile: "dist/index.js",
+  entryPoints: { index: "src/index.ts", guard: "src/guard/index.ts" },
+  outdir: "dist",
   bundle: true,
   platform: "node",
   target: "node22",
@@ -22,4 +23,4 @@ await build({
   logLevel: "warning",
 });
 
-console.log("Built dist/index.js");
+console.log("Built dist/index.js and dist/guard.js");

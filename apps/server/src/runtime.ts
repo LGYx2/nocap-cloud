@@ -3,8 +3,8 @@
 // Tests use FakeRuntime instead, so they need neither.
 import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
-import { rm } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { realpath, rm } from "node:fs/promises";
+import { delimiter, join, sep } from "node:path";
 import type { AppAction, DockerInfo } from "@nocap/shared";
 
 /** Receives build output one line at a time. */
@@ -18,6 +18,8 @@ export interface RunOptions {
   env: Record<string, string>;
   domains: string[];
   network: string;
+  memoryMb?: number | null;
+  cpus?: number | null;
 }
 
 export interface AppContainer {
@@ -79,6 +81,11 @@ export interface Runtime {
   startDatabase(options: DatabaseRunOptions, log: LogLine): Promise<string>;
   databaseContainer(databaseId: string): Promise<AppContainer | null>;
   removeVolume(name: string): Promise<void>;
+  /** Creates the network if needed, and lets the panel and Traefik reach what runs in it. */
+  ensureNetwork(name: string): Promise<void>;
+  removeNetwork(name: string): Promise<void>;
+  /** After an update the panel and Traefik are new containers: puts them back in every network. */
+  rejoinNetworks(): Promise<void>;
   /** CPU and memory of running Nocap containers. */
   stats(): Promise<ContainerStats[]>;
 }
@@ -117,18 +124,33 @@ export function parseStats(output: string): ContainerStats[] {
     });
 }
 
-/** Only these reach `docker`, plus the variables meant for the container. */
-function dockerEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
-  return {
-    PATH: process.env.PATH,
-    HOME: process.env.HOME,
-    DOCKER_HOST: process.env.DOCKER_HOST,
-    ...extra,
-  };
+const PASSED_ON = [
+  ...["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "SYSTEMROOT"],
+  ...["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"],
+];
+
+/**
+ * Only these reach `docker` and `git`, plus the variables meant for the container. The panel's own
+ * environment holds the master key and the database password.
+ */
+function dockerEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of PASSED_ON) if (process.env[name]) env[name] = process.env[name];
+  return { ...env, ...extra };
 }
 
 /** Short ids keep container and router names readable: nocap-1a2b3c4d. */
 export const short = (id: string) => id.replaceAll("-", "").slice(0, 8);
+
+const PROJECT_PREFIX = "nocapcloud-";
+/**
+ * Each project has its own network, so its apps and databases cannot reach those of another.
+ * The name sorts after "nocapcloud": Docker sends a container's outside traffic through the first.
+ */
+export const projectNetwork = (projectId: string) => PROJECT_PREFIX + short(projectId);
+
+/** The panel checks that apps answer, and Traefik sends visitors to them. */
+const STACK_CONTAINERS = ["nocap", "nocap-traefik"];
 
 /** Docker labels that make Traefik route the app's domains to it, with Let's Encrypt HTTPS. */
 export function traefikLabels(options: RunOptions): Record<string, string> {
@@ -159,6 +181,16 @@ function findBinary(name: string): string {
   return name;
 }
 
+/**
+ * For every container. Programs cannot gain rights through setuid files, fake network packets or
+ * make device files, and a runaway app cannot use up the server's processes.
+ */
+const HARDENING = [
+  ...["--security-opt", "no-new-privileges:true"],
+  ...["--cap-drop", "NET_RAW", "--cap-drop", "MKNOD"],
+  ...["--pids-limit", "4096"],
+];
+
 interface ExecOptions {
   log?: LogLine;
   env?: NodeJS.ProcessEnv;
@@ -178,7 +210,7 @@ export class CommandError extends Error {
 function exec(command: string, args: string[], options: ExecOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
-      env: options.env ?? process.env,
+      env: options.env ?? dockerEnv(),
       stdio: ["ignore", "pipe", "pipe"],
       timeout: options.timeoutMs ?? 30 * 60_000,
     });
@@ -239,7 +271,11 @@ export class DockerCliRuntime implements Runtime {
       this.git,
       ["clone", "--depth", "1", "--single-branch", "--branch", branch, "--", repoUrl, dir],
       // Never ask for a password: private repositories arrive with Git providers (v0.0.3).
-      { log, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeoutMs: 10 * 60_000 },
+      {
+        log,
+        env: dockerEnv({ GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "https:http" }),
+        timeoutMs: 10 * 60_000,
+      },
     );
     const sha = (await exec(this.git, ["-C", dir, "rev-parse", "HEAD"])).trim();
     const message = (await exec(this.git, ["-C", dir, "log", "-1", "--pretty=%s"])).trim();
@@ -250,14 +286,20 @@ export class DockerCliRuntime implements Runtime {
   }
 
   async build(dir: string, dockerfile: string, tag: string, log: LogLine) {
-    await exec(
-      this.docker,
-      ["build", "--progress", "plain", "-f", join(dir, dockerfile), "-t", tag, dir],
-      {
-        log,
-        env: { ...process.env, DOCKER_BUILDKIT: "1" },
-      },
-    );
+    // A repository can hold a link to a file outside it, and a failed build prints the Dockerfile.
+    const [root, file] = await Promise.all([
+      realpath(dir),
+      realpath(join(dir, dockerfile)).catch(() => {
+        throw new CommandError(`There is no ${dockerfile} in the repository`, "");
+      }),
+    ]);
+    if (!file.startsWith(root + sep)) {
+      throw new CommandError(`${dockerfile} points outside the repository`, "");
+    }
+    await exec(this.docker, ["build", "--progress", "plain", "-f", file, "-t", tag, root], {
+      log,
+      env: dockerEnv({ DOCKER_BUILDKIT: "1" }),
+    });
   }
 
   async pull(image: string, log: LogLine) {
@@ -281,7 +323,13 @@ export class DockerCliRuntime implements Runtime {
       `nocap-${short(options.appId)}`,
       "--restart",
       "unless-stopped",
+      ...HARDENING,
     ];
+    if (options.memoryMb) {
+      // The same number for both: no swap on top, so one app cannot slow the whole server down.
+      args.push("--memory", `${options.memoryMb}m`, "--memory-swap", `${options.memoryMb}m`);
+    }
+    if (options.cpus) args.push("--cpus", String(options.cpus));
     for (const [key, value] of Object.entries(labels)) args.push("--label", `${key}=${value}`);
     // `-e NAME` with no value copies NAME from the environment of the docker command itself,
     // so values never appear in the process list or in a file on disk.
@@ -295,7 +343,13 @@ export class DockerCliRuntime implements Runtime {
 
   async isRunning(containerId: string) {
     try {
-      const state = await exec(this.docker, ["inspect", "-f", "{{.State.Running}}", containerId]);
+      const state = await exec(this.docker, [
+        "container",
+        "inspect",
+        "-f",
+        "{{.State.Running}}",
+        containerId,
+      ]);
       return state.trim() === "true";
     } catch {
       return false;
@@ -338,7 +392,15 @@ export class DockerCliRuntime implements Runtime {
   }
 
   async runOnce(options: ReleaseOptions, log: LogLine) {
-    const args = ["run", "--rm", "--name", options.name, "--network", options.network];
+    const args = [
+      "run",
+      "--rm",
+      "--name",
+      options.name,
+      "--network",
+      options.network,
+      ...HARDENING,
+    ];
     args.push("--label", "nocap.release=true");
     for (const key of Object.keys(options.env)) args.push("--env", key);
     args.push("--entrypoint", "sh", options.image, "-c", options.command);
@@ -364,6 +426,7 @@ export class DockerCliRuntime implements Runtime {
       options.name,
       "--restart",
       "unless-stopped",
+      ...HARDENING,
       "--label",
       `nocap.database=${options.databaseId}`,
       "--volume",
@@ -396,6 +459,73 @@ export class DockerCliRuntime implements Runtime {
 
   async removeVolume(name: string) {
     await exec(this.docker, ["volume", "rm", "--force", name]);
+  }
+
+  async ensureNetwork(name: string) {
+    const exists = await exec(this.docker, ["network", "inspect", "-f", "{{.Name}}", name]).then(
+      () => true,
+      () => false,
+    );
+    if (!exists) await this.createNetwork(name);
+    for (const container of STACK_CONTAINERS) await this.join(name, container);
+  }
+
+  private async createNetwork(name: string) {
+    const args = ["network", "create", "--driver", "bridge"];
+    try {
+      await exec(this.docker, [...args, name]);
+      return;
+    } catch (err) {
+      // Docker has address ranges for about 30 networks. After that, pick small ones here.
+      if (!(err instanceof CommandError) || !/address pool/i.test(err.output)) throw err;
+    }
+    for (let i = 0; i < 256; i++) {
+      try {
+        await exec(this.docker, [...args, "--subnet", `10.213.${i}.0/24`, name]);
+        return;
+      } catch (err) {
+        if (!(err instanceof CommandError) || !/overlap/i.test(err.output)) throw err;
+      }
+    }
+    throw new CommandError("No free address range for another project network", "");
+  }
+
+  private async join(network: string, container: string) {
+    try {
+      await exec(this.docker, ["network", "connect", network, container]);
+    } catch (err) {
+      // Already there, or not running here, as in development.
+      const output = err instanceof CommandError ? err.output : "";
+      if (!/already exists|no such container/i.test(output)) throw err;
+    }
+  }
+
+  async removeNetwork(name: string) {
+    for (const container of STACK_CONTAINERS) {
+      const args = ["network", "disconnect", "--force", name, container];
+      await exec(this.docker, args).catch(() => undefined);
+    }
+    await exec(this.docker, ["network", "rm", name]);
+  }
+
+  async rejoinNetworks() {
+    const names = (text: string) => text.split(/\s+/).filter((n) => n.startsWith(PROJECT_PREFIX));
+    const wanted = names(
+      await exec(this.docker, [
+        ...["network", "ls", "--filter", `name=${PROJECT_PREFIX}`],
+        ...["--format", "{{.Name}}"],
+      ]),
+    );
+    if (wanted.length === 0) return;
+    for (const container of STACK_CONTAINERS) {
+      const format = "{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}";
+      const current = await exec(this.docker, [
+        ...["container", "inspect", "-f", format, container],
+      ]).catch(() => null);
+      if (current === null) continue;
+      const joined = new Set(names(current));
+      for (const name of wanted) if (!joined.has(name)) await this.join(name, container);
+    }
   }
 
   private statsCache: { value: Promise<ContainerStats[]>; expires: number } | null = null;

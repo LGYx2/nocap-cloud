@@ -114,6 +114,8 @@ export async function loadApplications(
       image: row.image,
       port: row.port ?? 3000,
       releaseCommand: row.releaseCommand,
+      memoryMb: row.memoryMb,
+      cpus: row.cpus,
       stack:
         row.stack && isStackId(row.stack)
           ? row.stack

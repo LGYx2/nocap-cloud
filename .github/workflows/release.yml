@@ -54,4 +54,5 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             infra/install.sh
+            infra/nocap.sh
             infra/docker-compose.yml

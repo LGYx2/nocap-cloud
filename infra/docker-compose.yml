@@ -1,4 +1,4 @@
-# Nocap Cloud stack: three containers.
+# Nocap Cloud stack: the panel, Postgres, Traefik and a small guard in front of Docker.
 # install.sh writes this file and a .env next to it in /opt/nocapcloud.
 
 name: nocapcloud
@@ -11,19 +11,67 @@ services:
     environment:
       DATABASE_URL: postgres://nocap:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/nocap
       NOCAP_SECRET: ${NOCAP_SECRET:?set NOCAP_SECRET in .env}
-    # Deploying apps means talking to Docker: the socket, plus the group that owns it.
+      NOCAP_SETUP_CODE: ${NOCAP_SETUP_CODE:-}
+      # Deploying apps means talking to Docker. The guard refuses everything Nocap does not need.
+      DOCKER_HOST: unix:///run/nocap-guard/panel/docker.sock
+      # The panel joins every project's network to check the apps. Apps must not reach it there.
+      OWN_NETWORK_ONLY: "true"
+      # How the panel is reached. Change it with the "nocap" command on the server.
+      NOCAP_ACCESS: ${NOCAP_ACCESS:-ssh}
+      NOCAP_DOMAIN: ${NOCAP_DOMAIN:-}
+      NOCAP_HOOKS_DOMAIN: ${NOCAP_HOOKS_DOMAIN:-}
+      NOCAP_SERVER_IP: ${NOCAP_SERVER_IP:-}
+    volumes:
+      - guard-panel:/run/nocap-guard/panel
+      - nocap-data:/app/data
+    ports:
+      # Never open to the internet: only this server (and SSH tunnels) and the VPN.
+      - "127.0.0.1:3000:3000"
+      # Without a VPN this is one more address that only the server itself can reach.
+      - "${NOCAP_VPN_ADDRESS:-127.0.0.2}:3000:3000"
+    labels:
+      # Off unless "nocap access public" or "nocap webhooks" turned it on.
+      traefik.enable: "${NOCAP_PUBLIC:-false}"
+      traefik.docker.network: nocapcloud
+      traefik.http.routers.nocap.rule: "${NOCAP_PUBLIC_RULE:-Host(`nocap.invalid`)}"
+      traefik.http.routers.nocap.entrypoints: websecure
+      traefik.http.routers.nocap.tls.certresolver: letsencrypt
+      traefik.http.services.nocap.loadbalancer.server.port: "3000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      guard:
+        condition: service_healthy
+    networks: [nocapcloud]
+
+  # The only container with the Docker socket, which is as good as root on the server. It has no
+  # network: the panel and Traefik each get a socket of their own, with only the calls they need.
+  guard:
+    image: ghcr.io/lgyx2/nocap:${NOCAP_VERSION}
+    container_name: nocap-guard
+    restart: unless-stopped
+    command: ["node", "--enable-source-maps", "dist/guard.js"]
+    network_mode: none
+    # The socket's group, so the guard itself does not run as root.
     group_add:
       - "${DOCKER_GID:-0}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - nocap-data:/app/data
-    ports:
-      # Direct access before a panel domain is set. Close it in the firewall once you use a domain.
-      - "3000:3000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    networks: [nocapcloud]
+      - guard-panel:/run/nocap-guard/panel
+      - guard-proxy:/run/nocap-guard/proxy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test:
+        ["CMD", "docker", "-H", "unix:///run/nocap-guard/panel/docker.sock", "version", "-f", "ok"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 1s
+      retries: 5
 
   postgres:
     image: postgres:16-alpine
@@ -35,6 +83,7 @@ services:
       POSTGRES_DB: nocap
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nocap -d nocap"]
       interval: 5s
@@ -48,6 +97,7 @@ services:
     restart: unless-stopped
     command:
       - --providers.docker=true
+      - --providers.docker.endpoint=unix:///run/nocap-guard/proxy/docker.sock
       - --providers.docker.exposedbydefault=false
       - --providers.docker.network=nocapcloud
       - --entrypoints.web.address=:80
@@ -62,8 +112,14 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - guard-proxy:/run/nocap-guard/proxy
       - traefik-certs:/letsencrypt
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      guard:
+        condition: service_healthy
     networks: [nocapcloud]
 
 networks:
@@ -74,3 +130,5 @@ volumes:
   postgres-data:
   traefik-certs:
   nocap-data:
+  guard-panel:
+  guard-proxy:

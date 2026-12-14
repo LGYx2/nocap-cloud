@@ -4,6 +4,7 @@ import { applications, databases, projects, type Database } from "@nocap/db";
 import { projectInputSchema, projectUpdateSchema, type Project } from "@nocap/shared";
 import { audit } from "../audit";
 import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
+import { projectNetwork } from "../runtime";
 import type { AppContext } from "../app";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -138,6 +139,7 @@ export async function projectRoutes(app: FastifyInstance, ctx: AppContext): Prom
         for (const c of containers) await runtime.remove(c.id).catch(() => undefined);
       }
       for (const { id } of dbs) await service.destroy(id).catch(() => undefined);
+      await runtime.removeNetwork(projectNetwork(current.id)).catch(() => undefined);
       await db.delete(projects).where(eq(projects.id, current.id));
       await audit(
         db,
