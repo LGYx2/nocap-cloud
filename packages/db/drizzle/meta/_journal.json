@@ -43,6 +43,13 @@
       "when": 1797206599283,
       "tag": "0005_account_security",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797208168082,
+      "tag": "0006_app_limits",
+      "breakpoints": true
     }
   ]
 }

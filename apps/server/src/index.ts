@@ -6,6 +6,7 @@ import { buildApp } from "./app";
 import { setUpAudit } from "./audit";
 import { deleteExpiredSessions } from "./auth/sessions";
 import { loadConfig } from "./config";
+import { answerOnlyOnOwnNetwork } from "./own-network";
 import { resetAccess } from "./reset-access";
 
 const config = loadConfig();
@@ -64,5 +65,6 @@ async function shutdown(signal: string): Promise<void> {
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
 
+if (config.OWN_NETWORK_ONLY) await answerOnlyOnOwnNetwork(app.server, config.DATABASE_URL);
 await app.listen({ host: config.HOST, port: config.PORT });
 app.log.info({ version: config.NOCAP_VERSION }, "Nocap Cloud is running");

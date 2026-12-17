@@ -14,7 +14,7 @@ import { SecretBox } from "./crypto";
 import type { DatabaseService } from "./databases";
 import { detectStack } from "./detect";
 import type { GitService } from "./git";
-import { CommandError, short, type Runtime } from "./runtime";
+import { CommandError, projectNetwork, short, type Runtime } from "./runtime";
 
 interface Logger {
   info: (obj: unknown, msg?: string) => void;
@@ -111,7 +111,7 @@ export class Deployer {
   }
 
   private async deploy(deploymentId: string): Promise<void> {
-    const { db, config, runtime } = this.options;
+    const { db, runtime } = this.options;
     mkdirSync(join(this.dataDir, "logs"), { recursive: true });
     const file: WriteStream = createWriteStream(this.logPath(deploymentId), { flags: "a" });
     const log = (line: string) => file.write(`${line}\n`);
@@ -197,6 +197,9 @@ export class Deployer {
         Object.assign(env, linked);
       }
 
+      const network = projectNetwork(app.projectId);
+      await runtime.ensureNetwork(network);
+
       // 2. Release command (migrations), in the new image, while the old version still serves.
       if (app.releaseCommand) {
         step(`Running the release command: ${app.releaseCommand}`);
@@ -207,7 +210,7 @@ export class Deployer {
               image,
               env,
               command: app.releaseCommand,
-              network: config.DOCKER_NETWORK,
+              network,
             },
             log,
           )
@@ -238,7 +241,9 @@ export class Deployer {
           port,
           env,
           domains: hosts.map((h) => h.hostname),
-          network: config.DOCKER_NETWORK,
+          network,
+          memoryMb: app.memoryMb,
+          cpus: app.cpus,
         },
         log,
       );

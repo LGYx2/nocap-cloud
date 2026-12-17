@@ -485,6 +485,8 @@ export function SettingsTab({ app }: { app: Application }) {
     dockerfilePath: app.dockerfilePath,
     image: app.image ?? "",
     port: String(app.port),
+    memoryMb: app.memoryMb ? String(app.memoryMb) : "",
+    cpus: app.cpus ? String(app.cpus) : "",
   });
   const [deleting, setDeleting] = useState(false);
   const [confirm, setConfirm] = useState("");
@@ -492,7 +494,13 @@ export function SettingsTab({ app }: { app: Application }) {
 
   const save = useMutation({
     mutationFn: () => {
-      const body: ApplicationUpdate = { name: form.name, port: Number(form.port) };
+      const limit = (value: string) => (value.trim() ? Number(value.replace(",", ".")) : null);
+      const body: ApplicationUpdate = {
+        name: form.name,
+        port: Number(form.port),
+        memoryMb: limit(form.memoryMb),
+        cpus: limit(form.cpus),
+      };
       if (app.source === "git")
         Object.assign(body, {
           repoUrl: form.repoUrl,
@@ -603,6 +611,24 @@ export function SettingsTab({ app }: { app: Application }) {
                 spellCheck={false}
               />
             )}
+            <Field
+              label="Memory limit (MB)"
+              hint="Empty for no limit. The app restarts if it needs more."
+              inputMode="numeric"
+              placeholder="No limit"
+              value={form.memoryMb}
+              onChange={set("memoryMb")}
+              error={fieldError(save.error, "memoryMb")}
+            />
+            <Field
+              label="CPU limit (cores)"
+              hint="Like 0.5 for half a core. Empty for no limit."
+              inputMode="decimal"
+              placeholder="No limit"
+              value={form.cpus}
+              onChange={set("cpus")}
+              error={fieldError(save.error, "cpus")}
+            />
           </div>
         </Panel>
       </form>
@@ -776,7 +802,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
 /** Deploy on push, and the deploy hook URL for any other CI. */
 function DeployTriggers({ app }: { app: Application }) {
   const { data: settings } = useQuery(settingsQuery);
-  const base = settings?.panelUrl ?? window.location.origin;
+  const base = settings?.hooksUrl ?? settings?.panelUrl ?? window.location.origin;
 
   const toggle = useMutation({
     mutationFn: (autoDeploy: boolean) =>

@@ -25,7 +25,8 @@ Nocap Cloud turns a clean Linux server into your own deployment platform. Connec
 push your code, and your app goes live with HTTPS. It is free for everyone, with no paid plans and
 no telemetry.
 
-- **Lightweight:** three containers (Nocap, Postgres and Traefik), no Redis.
+- **Lightweight:** the panel, Postgres and Traefik, plus a tiny guard in front of Docker. No Redis.
+- **Private by default:** the panel opens through a VPN or SSH. Your apps stay public.
 - **Git push to deploy:** GitHub App and GitLab integration, set up in a few clicks.
 - **Zero-downtime deploys** with health checks and one-click rollback.
 - **One-click databases:** PostgreSQL, MySQL, MariaDB, MongoDB and Redis, linked to your apps
@@ -41,7 +42,12 @@ curl -fsSL https://get.nocapcloud.click | sudo sh
 ```
 
 Requirements: Ubuntu 22.04 or 24.04, amd64 or arm64, 1 GB RAM (2 GB recommended), 20 GB disk,
-ports 80, 443 and 3000 free.
+ports 80, 443 and 3000 free, and UDP port 51820 for the VPN.
+
+The panel is not on the internet after the install. The installer sets up a WireGuard VPN, shows a
+QR code for your phone and a text for your computer, and prints the link that opens the panel.
+**[Opening the panel](docs/access.md)** has every step, and the other ways: an SSH tunnel, or a
+public address with HTTPS (`--domain panel.example.com`).
 
 ## Roadmap
 
@@ -61,8 +67,9 @@ ports 80, 443 and 3000 free.
 
 **GitHub** (private repositories, deploy on push):
 
-1. In the panel, open **Git providers → Connect GitHub**. Check the panel address: GitHub calls it
-   back and sends push events there, so it must be reachable from the internet.
+1. GitHub must reach your server to report a push. If the panel is private, open only the webhooks:
+   `sudo nocap webhooks auto` on the server ([more](docs/access.md#deploy-on-push-with-a-private-panel)).
+   Then open **Git providers → Connect GitHub** in the panel.
 2. GitHub opens and creates a private GitHub App just for your server, with read-only access to
    code. Click **Create**.
 3. Choose which repositories the app can see and click **Install**.
@@ -83,7 +90,7 @@ create the app.
 
 **Databases → New database** (or **New database** on a project) starts PostgreSQL, MySQL, MariaDB,
 MongoDB or Redis in its own container, with its data in a Docker volume and a generated password
-stored encrypted. It has no public port: only apps on the server can reach it.
+stored encrypted. It has no public port: only apps in the same project can reach it.
 
 Under **Used by**, link it to an app. The app gets the connection URL as `DATABASE_URL` (or
 `REDIS_URL`, `MONGODB_URI`, or a name you pick) on its next deploy.
@@ -136,15 +143,26 @@ The panel controls your server, so it protects itself:
 - **Activity** records sign-ins, changes and every time a secret was shown. Each entry is linked
   to the one before it, so edits made directly in the database show up in **Check the log**.
 
+- **Not on the internet** unless you choose so, and only the server can change that, not the panel.
+- **A guard in front of Docker.** Access to Docker is as good as root. The panel and Traefik talk to
+  a small process that only passes on what Nocap needs: no privileged containers, no folders of
+  the server, no commands inside other containers.
+- **Projects are separate.** Each has its own network, so an app cannot reach the databases or apps
+  of another project, nor the panel. Apps can get a memory and CPU limit under **Settings**.
+
 **Locked out?** On the server, this makes a new password, and clears passkeys, two-factor codes,
 the address list and all sessions:
 
 ```sh
-docker exec nocap node dist/index.js reset-access
+sudo nocap reset-access
 ```
 
-The first setup asks for a code that only someone with access to the server can read. It is in
-the panel's log (`docker logs nocap`).
+The first setup asks for a code that only someone with access to the server can read. It is in the
+link that `sudo nocap guide` shows.
+
+What this does not cover: an app you deploy runs its own code on your server and can use the
+internet. Containers separate apps well, but they share one Linux kernel, so do not run code you do
+not trust next to things that matter.
 
 ## Develop
 
@@ -170,7 +188,8 @@ apps/web          React panel (Vite, Tailwind)
 apps/site         Landing page at nocapcloud.click (Vercel), mirrored on GitHub Pages
 packages/db       Drizzle schema and SQL migrations
 packages/shared   Zod schemas and types shared by server and panel
-infra             docker-compose.yml and install.sh
+infra             docker-compose.yml, install.sh, the nocap command and the install test
+docs              Guides
 ```
 
 ## Founder

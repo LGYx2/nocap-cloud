@@ -63,3 +63,16 @@ All notable changes to this project are documented here. The format follows
 - Requests sent by other websites, including apps on a neighbouring subdomain, are refused.
 - A connected Git account's token is only sent to the server it belongs to.
 - Apps can no longer use the panel's own domain.
+- The panel is no longer open on port 3000. The installer sets up a WireGuard VPN and shows how to
+  connect; an SSH tunnel and a public address with HTTPS are the other ways in.
+- `nocap` command on the server: VPN devices, how the panel is reached, webhooks, and a guide.
+- Webhooks can have a public address of their own while the panel stays private.
+- The panel and Traefik no longer hold the Docker socket. A guard without a network passes on only
+  the calls they need.
+- Each project has its own network. Apps cannot reach other projects, the panel or its database.
+- Containers run without the right to gain privileges, send raw packets or make device files, and
+  with a limit on processes. Apps can get a memory and CPU limit.
+- The installer ignored `--version` and the latest release, and asked for an image named after the
+  Ubuntu version.
+- Builds and clones no longer see the panel's own settings, and a Dockerfile link cannot point
+  outside its repository.

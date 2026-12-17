@@ -58,6 +58,11 @@ export type GitlabInput = z.input<typeof gitlabInputSchema>;
 export interface PanelSettings {
   /** Public address of the panel, used in webhooks and GitHub callbacks. */
   panelUrl: string | null;
+  /** Public address for webhooks. Null when the panel is private and webhooks are closed. */
+  hooksUrl: string | null;
+  /** How the panel is reached, or null outside a normal install. */
+  access: "vpn" | "ssh" | "public" | null;
+  serverIp: string | null;
   version: string;
   /** NOCAP_SECRET is set, so secrets can be stored. */
   secretConfigured: boolean;

@@ -40,6 +40,20 @@ export function Panel({
   );
 }
 
+/** Browsers offer the clipboard only over HTTPS, and on the VPN the panel is on plain http. */
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  // Inside an open dialog, only elements of that dialog can be selected.
+  (document.querySelector("dialog[open]") ?? document.body).append(area);
+  area.select();
+  document.execCommand("copy");
+  area.remove();
+}
+
 /** A copy button that confirms for a moment after copying. */
 export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
   const [copied, setCopied] = useState(false);
@@ -48,7 +62,7 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
       type="button"
       variant="outline"
       onClick={() => {
-        void navigator.clipboard?.writeText(value).then(() => {
+        void copyText(value).then(() => {
           setCopied(true);
           setTimeout(() => setCopied(false), 1500);
         });

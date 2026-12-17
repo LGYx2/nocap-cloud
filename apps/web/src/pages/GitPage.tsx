@@ -74,7 +74,11 @@ function ConnectGithub({ onClose }: { onClose: () => void }) {
       {start.error && !fieldError("panelUrl") ? <Alert>{start.error.message}</Alert> : null}
       <Field
         label="Panel address"
-        hint="GitHub sends you back here and delivers pushes to this address, so it must be reachable from the internet."
+        hint={
+          settings?.hooksUrl && settings.hooksUrl !== panelUrl
+            ? `GitHub sends you back here. Pushes are delivered to ${settings.hooksUrl}.`
+            : 'GitHub sends you back here and delivers pushes here, so the internet must reach it. If the panel is private, run "sudo nocap webhooks auto" on the server first.'
+        }
         value={panelUrl}
         onChange={(e) => setPanelUrl(e.target.value)}
         error={fieldError("panelUrl")}

@@ -13,7 +13,7 @@ import {
   ENGINE_SPECS,
 } from "./engines";
 import { HttpError } from "./http";
-import { CommandError, type Runtime } from "./runtime";
+import { CommandError, projectNetwork, type Runtime } from "./runtime";
 import { UUID } from "./views";
 
 interface Logger {
@@ -61,7 +61,7 @@ export class DatabaseService {
   }
 
   private async boot(row: DatabaseRow): Promise<void> {
-    const { db, runtime, config } = this.options;
+    const { db, runtime } = this.options;
     const lines: string[] = [];
     try {
       await db
@@ -71,6 +71,8 @@ export class DatabaseService {
       const existing = await runtime.databaseContainer(row.id);
       if (existing) await runtime.remove(existing.id);
       const spec = ENGINE_SPECS[row.engine];
+      const network = projectNetwork(row.projectId);
+      await runtime.ensureNetwork(network);
       await runtime.startDatabase(
         {
           databaseId: row.id,
@@ -80,7 +82,7 @@ export class DatabaseService {
           volume: databaseVolume(row.id),
           dataPath: spec.dataPath,
           command: spec.command,
-          network: config.DOCKER_NETWORK,
+          network,
         },
         (line) => {
           lines.push(line);

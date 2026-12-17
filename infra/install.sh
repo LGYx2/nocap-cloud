@@ -6,6 +6,8 @@
 #
 # Options:
 #   --version <tag>   Install a specific release instead of the latest
+#   --access <how>    Who can reach the panel: vpn (default), ssh or public
+#   --domain <name>   Public panel on this domain, or "auto" for an automatic address
 #   --uninstall       Stop and remove the stack, keep the data
 #   --purge           With --uninstall, also delete the data and /opt/nocapcloud
 #   --yes             Do not ask for confirmation
@@ -17,8 +19,13 @@ set -eu
 REPO="LGYx2/nocap-cloud"
 INSTALL_DIR="${NOCAP_DIR:-/opt/nocapcloud}"
 HEALTH_URL="http://127.0.0.1:3000/api/health"
+CLI="/usr/local/bin/nocap"
+# For testing the installer itself: take its files from this folder, and images already built here.
+LOCAL_FILES="${NOCAP_LOCAL_FILES:-}"
 
 VERSION=""
+ACCESS=""
+DOMAIN=""
 UNINSTALL=0
 PURGE=0
 ASSUME_YES=0
@@ -37,6 +44,12 @@ fatal() { printf '%serror:%s %s\n' "$RED" "$RESET" "$1" >&2; exit 1; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) [ $# -ge 2 ] || fatal "--version needs a value, for example v0.1.0"; VERSION="$2"; shift 2 ;;
+    --access)
+      case "${2:-}" in
+        vpn|ssh|public) ACCESS="$2"; shift 2 ;;
+        *) fatal "--access needs vpn, ssh or public" ;;
+      esac ;;
+    --domain) [ $# -ge 2 ] || fatal "--domain needs a value, for example panel.example.com"; DOMAIN="$2"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
@@ -45,6 +58,11 @@ while [ $# -gt 0 ]; do
 Nocap Cloud installer
 
   --version <tag>   Install a specific release instead of the latest
+  --access <how>    Who can reach the panel:
+                      vpn      only your devices, through WireGuard (default)
+                      ssh      only through an SSH tunnel
+                      public   anyone can open the sign-in page (needs --domain)
+  --domain <name>   Public panel on this domain, or "auto" for an automatic address
   --uninstall       Stop and remove the stack, keep the data
   --purge           With --uninstall, also delete the data and /opt/nocapcloud
   --yes             Do not ask for confirmation
@@ -53,6 +71,10 @@ EOF
     *) fatal "Unknown option: $1" ;;
   esac
 done
+
+[ -z "$DOMAIN" ] || [ -n "$ACCESS" ] || ACCESS="public"
+[ "$ACCESS" = "public" ] && [ -z "$DOMAIN" ] && fatal "--access public needs --domain panel.example.com (or --domain auto)"
+[ -n "$DOMAIN" ] && [ "$ACCESS" != "public" ] && fatal "--domain is for --access public"
 
 confirm() {
   [ "$ASSUME_YES" -eq 1 ] && return 0
@@ -71,8 +93,10 @@ if [ "$UNINSTALL" -eq 1 ]; then
   [ -f "$INSTALL_DIR/docker-compose.yml" ] || fatal "Nocap Cloud is not installed in $INSTALL_DIR"
   if [ "$PURGE" -eq 1 ]; then
     confirm "This deletes the database, certificates and $INSTALL_DIR. Continue?" || exit 1
+    [ ! -x "$CLI" ] || "$CLI" vpn purge
     compose down --volumes
     rm -rf "$INSTALL_DIR"
+    rm -f "$CLI"
     info "Nocap Cloud and its data are removed."
   else
     compose down
@@ -85,13 +109,16 @@ fi
 info "Checking the server"
 
 [ -r /etc/os-release ] || fatal "Cannot read /etc/os-release"
+# In a subshell, because that file also sets VERSION.
 # shellcheck disable=SC1091
-. /etc/os-release
-if [ "${ID:-}" != "ubuntu" ] || { [ "${VERSION_ID:-}" != "22.04" ] && [ "${VERSION_ID:-}" != "24.04" ]; }; then
+os=$(. /etc/os-release && printf '%s %s' "${ID:-}" "${VERSION_ID:-}")
+# shellcheck disable=SC1091
+os_name=$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-unknown}")
+if [ "$os" != "ubuntu 22.04" ] && [ "$os" != "ubuntu 24.04" ]; then
   if [ "${NOCAP_SKIP_OS_CHECK:-0}" = "1" ]; then
-    warn "Unsupported system (${PRETTY_NAME:-unknown}), continuing because NOCAP_SKIP_OS_CHECK=1"
+    warn "Unsupported system ($os_name), continuing because NOCAP_SKIP_OS_CHECK=1"
   else
-    fatal "Nocap Cloud supports Ubuntu 22.04 and 24.04. Found ${PRETTY_NAME:-unknown}."
+    fatal "Nocap Cloud supports Ubuntu 22.04 and 24.04. Found $os_name."
   fi
 fi
 
@@ -152,10 +179,19 @@ info "Installing Nocap Cloud $VERSION"
 mkdir -p "$INSTALL_DIR"
 chmod 700 "$INSTALL_DIR"
 
-compose_url="https://github.com/$REPO/releases/download/$VERSION/docker-compose.yml"
-curl -fsSL "$compose_url" -o "$INSTALL_DIR/docker-compose.yml.tmp" \
-  || fatal "Could not download $compose_url"
-mv "$INSTALL_DIR/docker-compose.yml.tmp" "$INSTALL_DIR/docker-compose.yml"
+# Usage: fetch <file of the release> <where to put it>
+fetch() {
+  if [ -n "$LOCAL_FILES" ]; then
+    cp "$LOCAL_FILES/$1" "$2.tmp"
+  else
+    url="https://github.com/$REPO/releases/download/$VERSION/$1"
+    curl -fsSL "$url" -o "$2.tmp" || fatal "Could not download $url"
+  fi
+  mv "$2.tmp" "$2"
+}
+fetch docker-compose.yml "$INSTALL_DIR/docker-compose.yml"
+fetch nocap.sh "$CLI"
+chmod 755 "$CLI"
 
 random_hex() {
   if command -v openssl >/dev/null 2>&1; then
@@ -173,13 +209,14 @@ if [ "$existing" -eq 0 ]; then
 NOCAP_VERSION=$VERSION
 POSTGRES_PASSWORD=$(random_hex 24)
 NOCAP_SECRET=$(random_hex 32)
+NOCAP_SETUP_CODE=$(random_hex 10)
 EOF
 else
   # Keep the existing secrets; only update the version.
   sed -i "s/^NOCAP_VERSION=.*/NOCAP_VERSION=$VERSION/" "$INSTALL_DIR/.env"
 fi
 
-# The panel runs as an unprivileged user; this group lets it use the Docker socket to deploy apps.
+# The Docker guard runs as an unprivileged user; this group lets it use the Docker socket.
 DOCKER_GID=$(stat -c %g /var/run/docker.sock 2>/dev/null || echo 0)
 if grep -q '^DOCKER_GID=' "$INSTALL_DIR/.env"; then
   sed -i "s/^DOCKER_GID=.*/DOCKER_GID=$DOCKER_GID/" "$INSTALL_DIR/.env"
@@ -188,9 +225,19 @@ else
 fi
 chmod 600 "$INSTALL_DIR/.env"
 
+# ---------------------------------------------------------------- who can reach the panel
+# Also when an earlier try stopped before this point.
+if [ -z "$ACCESS" ] && ! grep -q '^NOCAP_ACCESS=' "$INSTALL_DIR/.env"; then
+  if NOCAP_NO_RESTART=1 "$CLI" access vpn; then :; else
+    warn "Continuing without the VPN. The panel opens through an SSH tunnel."
+    ACCESS="ssh"
+  fi
+fi
+[ -z "$ACCESS" ] || NOCAP_NO_RESTART=1 "$CLI" access "$ACCESS" "$DOMAIN"
+
 # ---------------------------------------------------------------- start
 info "Downloading images"
-compose pull --quiet
+if [ -n "$LOCAL_FILES" ]; then compose pull --quiet --policy missing; else compose pull --quiet; fi
 info "Starting Nocap Cloud"
 compose up -d --remove-orphans
 
@@ -204,8 +251,9 @@ until curl -fsS "$HEALTH_URL" >/dev/null 2>&1; do
   sleep 2
 done
 
-ip=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
-
 printf '\n%sNocap Cloud %s is running.%s\n\n' "$BOLD" "$VERSION" "$RESET"
-printf '  Open %shttp://%s:3000%s to create your admin account.\n' "$BOLD" "$ip" "$RESET"
-printf '  Files: %s\n\n' "$INSTALL_DIR"
+if grep -q "^NOCAP_ACCESS='vpn'" "$INSTALL_DIR/.env" && ! "$CLI" vpn list | grep -q .; then
+  "$CLI" vpn add phone qr
+  "$CLI" vpn add computer text
+fi
+"$CLI" guide

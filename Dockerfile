@@ -30,11 +30,12 @@ ENV NODE_ENV=production \
     PUBLIC_DIR=/app/public \
     DATA_DIR=/app/data \
     NOCAP_VERSION=${NOCAP_VERSION}
-# git clones apps; the Docker CLI (with BuildKit) builds and runs them through the mounted socket.
+# git clones apps; the Docker CLI (with BuildKit) builds and runs them through the Docker guard.
 # Versions follow the pinned node:22-alpine base; pinning apk versions breaks on every Alpine update.
 # hadolint ignore=DL3018
 RUN apk add --no-cache git docker-cli docker-cli-buildx \
- && mkdir -p /app/data && chown 1000:1000 /app/data
+ && mkdir -p /app/data /run/nocap-guard/panel /run/nocap-guard/proxy \
+ && chown -R 1000:1000 /app/data /run/nocap-guard
 WORKDIR /app
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /out/node_modules ./node_modules
@@ -42,7 +43,7 @@ COPY --from=build /repo/apps/server/dist ./dist
 COPY --from=build /repo/packages/db/drizzle ./drizzle
 COPY --from=build /repo/apps/web/dist ./public
 
-# Runs as the unprivileged node user (uid 1000). Compose adds the Docker socket's group.
+# Runs as the unprivileged node user (uid 1000).
 USER 1000:1000
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

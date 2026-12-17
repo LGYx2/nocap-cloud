@@ -143,6 +143,18 @@ export class FakeRuntime implements Runtime {
     this.volumes.delete(name);
   }
 
+  readonly networks = new Set<string>();
+
+  async ensureNetwork(name: string) {
+    this.networks.add(name);
+  }
+
+  async removeNetwork(name: string) {
+    this.networks.delete(name);
+  }
+
+  async rejoinNetworks() {}
+
   async stats(): Promise<ContainerStats[]> {
     return [
       ...this.containerList

@@ -116,6 +116,7 @@ export class Monitor {
 
   private async sample(now: Date): Promise<void> {
     const { db, config, runtime } = this.options;
+    await runtime.rejoinNetworks().catch(() => undefined);
     const [server, stats, apps, dbs] = await Promise.all([
       (this.options.stats ?? (() => serverStats(config.DATA_DIR)))(),
       runtime.stats().catch(() => null),

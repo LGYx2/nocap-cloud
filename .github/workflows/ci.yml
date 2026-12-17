@@ -29,8 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Lint install.sh
-        run: shellcheck infra/install.sh
+      - name: Lint the shell scripts
+        run: shellcheck infra/install.sh infra/nocap.sh infra/smoke-test.sh
       - name: Lint Dockerfile
         uses: hadolint/hadolint-action@v3.5.0
         with:
@@ -49,6 +49,13 @@ jobs:
         with:
           context: .
           push: false
-          tags: nocap:ci
+          load: true
+          tags: ghcr.io/lgyx2/nocap:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Runs the real installer on this machine, then deploys an app and tries to break out.
+      - name: Install and test
+        run: sudo sh infra/smoke-test.sh
+      - name: Logs
+        if: failure()
+        run: for name in nocap nocap-guard nocap-traefik; do echo "== $name"; docker logs "$name" 2>&1 | tail -n 60; done

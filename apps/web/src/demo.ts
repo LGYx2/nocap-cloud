@@ -40,7 +40,7 @@ import {
 import { DATABASE_ENGINES, stackFromImage, type StackId } from "@nocap/shared/catalog";
 import { PROJECT_DESCRIPTION_MAX, PROJECT_NAME_MAX } from "@nocap/shared/constants";
 
-const STORAGE_KEY = "nocap-demo-v6";
+const STORAGE_KEY = "nocap-demo-v7";
 
 const DEMO_GITHUB: GitProvider = {
   id: "9a000000-0000-4000-8000-000000000001",
@@ -182,6 +182,8 @@ export function seedState(now = Date.now()): DemoState {
     image: source === "image" ? where : null,
     port,
     releaseCommand: null,
+    memoryMb: null,
+    cpus: null,
     stack: source === "image" ? stackFromImage(where) : null,
     status,
     // Meridian's repositories come through the sample GitHub account and deploy on push.
@@ -1253,6 +1255,9 @@ export function handle(
     return ok({
       settings: {
         panelUrl: state.panelUrl,
+        hooksUrl: state.panelUrl,
+        access: "vpn",
+        serverIp: "203.0.113.10",
         version: "demo",
         secretConfigured: true,
         dockerNetwork: "nocapcloud",
@@ -1542,6 +1547,8 @@ export function handle(
           image: input.source === "image" ? input.image : null,
           port: input.port,
           releaseCommand: null,
+          memoryMb: null,
+          cpus: null,
           stack: input.source === "image" ? stackFromImage(input.image) : null,
           status: "idle",
           createdAt: stamp,

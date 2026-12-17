@@ -12,7 +12,6 @@ import {
   FolderIcon,
   GitBranchIcon,
   HistoryIcon,
-  LockIcon,
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
@@ -101,10 +100,7 @@ const main = [
   },
 ] as const;
 
-const soon: Array<{ label: string; icon: IconType }> = [
-  { label: "Servers", icon: ServerIcon },
-  { label: "Remote access", icon: LockIcon },
-];
+const soon: Array<{ label: string; icon: IconType }> = [{ label: "Servers", icon: ServerIcon }];
 
 const themes: Array<{ value: Theme; label: string; icon: IconType }> = [
   { value: "system", label: "System theme", icon: MonitorIcon },

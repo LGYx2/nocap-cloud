@@ -203,6 +203,10 @@ export const applications = pgTable(
     port: integer("port"),
     /** Runs in the new image before traffic moves to it, for database migrations. */
     releaseCommand: text("release_command"),
+    /** Most memory the app may use, in MB. Null: no limit. */
+    memoryMb: integer("memory_mb"),
+    /** Most CPU cores the app may use, like 0.5. Null: no limit. */
+    cpus: real("cpus"),
     /** Language or framework found in the repository on the last deploy, like "nextjs". */
     stack: text("stack"),
     status: appStatusEnum("status").notNull().default("idle"),

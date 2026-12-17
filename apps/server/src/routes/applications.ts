@@ -332,7 +332,7 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       const input = parseBody(domainInputSchema, request, reply);
       if (!input) return;
       const current = await findApplication(db, request.params.id);
-      if (input.hostname === (await git.panelHost())) {
+      if ((await git.panelHosts()).includes(input.hostname)) {
         return reply.code(400).send({
           error: "Check the highlighted fields",
           fields: { hostname: "This is the panel's own domain" },

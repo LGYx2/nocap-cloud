@@ -18,12 +18,19 @@ const configSchema = z.object({
   NOCAP_SECRET: z.string().min(32).optional(),
   /** Printed by install.sh; setup asks for it, so a stranger cannot claim a new panel first. */
   NOCAP_SETUP_CODE: z.string().optional(),
-  /** Domain the panel itself is served on, set by install.sh --domain. */
+  /** How the panel is reached. These four are set by the `nocap` command on the server. */
+  NOCAP_ACCESS: z.enum(["vpn", "ssh", "public"]).optional(),
+  /** Public domain of the panel. */
   NOCAP_DOMAIN: z.string().optional(),
+  /** Public domain that only answers webhooks, while the panel itself stays private. */
+  NOCAP_HOOKS_DOMAIN: z.string().optional(),
+  NOCAP_SERVER_IP: z.string().optional(),
   /** Where build folders and deployment logs are kept. */
   DATA_DIR: z.string().default("./data"),
   /** Docker network shared with Traefik; apps join it so Traefik can reach them. */
   DOCKER_NETWORK: z.string().default("nocapcloud"),
+  /** Set in docker-compose.yml: refuse connections that arrive through a project's network. */
+  OWN_NETWORK_ONLY: z.stringbool().default(false),
   /** How long a login lasts, in days. */
   SESSION_DAYS: z.coerce.number().int().min(1).max(90).default(14),
   /** A login that is not used for this many days ends early. */
