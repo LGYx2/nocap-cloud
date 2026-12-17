@@ -9,24 +9,35 @@ export interface CertificateInfo {
 }
 export type ReadCertificate = (hostname: string) => Promise<CertificateInfo>;
 
+/** OpenSSL and Node codes for a certificate that does not verify. */
+const CERTIFICATE_ERROR = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/;
+
 export const readCertificate: ReadCertificate = (hostname) =>
   new Promise((resolve) => {
     const socket = connect({
       host: hostname,
       port: 443,
       servername: hostname,
-      // Reading a wrong certificate is the point; nothing is sent over this connection.
-      rejectUnauthorized: false,
+      rejectUnauthorized: true,
     });
     const done = (info: CertificateInfo) => {
       socket.destroy();
       resolve(info);
     };
     socket.setTimeout(5000, () => done({ validTo: null, error: "It does not answer on port 443" }));
-    socket.once("error", () => done({ validTo: null, error: "It does not answer on port 443" }));
+    socket.once("error", (error: NodeJS.ErrnoException) =>
+      done({
+        validTo: null,
+        // It answered, but with a certificate a browser would refuse (expired, self signed,
+        // for another name).
+        error: CERTIFICATE_ERROR.test(error.code ?? "")
+          ? "No valid certificate yet"
+          : "It does not answer on port 443",
+      }),
+    );
     socket.once("secureConnect", () => {
       const validTo = new Date(socket.getPeerCertificate().valid_to);
-      if (!socket.authorized || Number.isNaN(validTo.getTime())) {
+      if (Number.isNaN(validTo.getTime())) {
         return done({ validTo: null, error: "No valid certificate yet" });
       }
       done({ validTo, error: null });

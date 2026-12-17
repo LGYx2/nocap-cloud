@@ -187,9 +187,13 @@ describe("the guard in front of a daemon", () => {
         if (id) {
           const Labels = id.startsWith("nocap-1a2b") ? { "nocap.app": "x" } : {};
           const Name = id === "traefik-id" ? "/nocap-traefik" : `/${id}`;
-          return res.end(JSON.stringify({ Id: id, Name, Config: { Labels, Env: ["SECRET=1"] } }));
+          return res
+            .writeHead(200, { "content-type": "application/json" })
+            .end(JSON.stringify({ Id: id, Name, Config: { Labels, Env: ["SECRET=1"] } }));
         }
-        res.end(JSON.stringify({ ok: true }));
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ ok: true }));
       });
     });
     daemon.on("upgrade", (req, socket) => {

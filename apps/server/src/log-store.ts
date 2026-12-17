@@ -3,7 +3,7 @@
 // before a container is removed, the new lines are copied to one file per service and day.
 //
 // Files, not Postgres: logs are written often, read rarely, and deleted a day at a time.
-import { appendFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { ServiceLogLine } from "@nocap/shared";
 import { logLevel, type LogLevel } from "@nocap/shared/log-level";
@@ -143,14 +143,16 @@ export class LogStore {
     const folder = this.folder(id);
     await mkdir(folder, { recursive: true, mode: 0o700 });
     for (const [day, own] of days) {
-      const file = join(folder, `${day}.log`);
-      const size = await stat(file).then(
-        (s) => s.size,
-        () => 0,
-      );
-      if (size >= this.maxDayBytes) continue;
-      // Logs can hold private data: only the panel reads them.
-      await appendFile(file, `${inOrder(own).join("\n")}\n`, { mode: 0o600 });
+      // Logs can hold private data: only the panel reads them. The size is read from the open
+      // file, so it is the file being written to and not one swapped in after the check.
+      const file = await open(join(folder, `${day}.log`), "a", 0o600);
+      try {
+        const { size } = await file.stat();
+        if (size >= this.maxDayBytes) continue;
+        await file.appendFile(`${inOrder(own).join("\n")}\n`);
+      } finally {
+        await file.close();
+      }
     }
   }
 
