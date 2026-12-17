@@ -23,6 +23,24 @@ RUN ARGON2_VERSION="$(node -p "require('/repo/apps/server/node_modules/@node-rs/
  && echo '{"name":"nocap","private":true,"type":"module"}' > package.json \
  && npm install --omit=dev --no-audit --no-fund "@node-rs/argon2@${ARGON2_VERSION}"
 
+# Alpine's docker-cli-buildx 0.39.1 is built with Go 1.27.4 and golang.org/x/net 0.62.0, both with
+# known high severity issues. Build the same buildx release here with a fixed Go and x/net instead.
+# Drop this stage once Alpine ships a rebuilt docker-cli-buildx.
+# Cross compiled on the build machine, so the arm64 release does not compile under emulation.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS buildx
+ARG BUILDX_VERSION=v0.39.1
+ARG TARGETOS
+ARG TARGETARCH
+ADD https://github.com/docker/buildx.git#${BUILDX_VERSION} /src
+WORKDIR /src
+ENV CGO_ENABLED=0 GOFLAGS=-mod=mod
+RUN go get golang.org/x/net@v0.64.0 \
+ && go mod tidy \
+ && go mod vendor \
+ && GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=vendor -trimpath \
+      -ldflags "-s -w -X github.com/docker/buildx/version.Version=${BUILDX_VERSION} -X github.com/docker/buildx/version.Package=github.com/docker/buildx" \
+      -o /out/docker-buildx ./cmd/buildx
+
 FROM node:22-alpine AS runtime
 ARG NOCAP_VERSION=dev
 ENV NODE_ENV=production \
@@ -33,13 +51,16 @@ ENV NODE_ENV=production \
 # git clones apps; the Docker CLI (with BuildKit) builds and runs them through the Docker guard.
 # Versions follow the pinned node:22-alpine base; pinning apk versions breaks on every Alpine update.
 # The panel only needs node itself. npm and yarn would add hundreds of packages to keep safe.
-# hadolint ignore=DL3018
-RUN apk add --no-cache git docker-cli docker-cli-buildx \
+# apk upgrade picks up Alpine fixes (such as busybox) that are newer than the node base image.
+# hadolint ignore=DL3017,DL3018
+RUN apk upgrade --no-cache \
+ && apk add --no-cache git docker-cli \
  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
       /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
  && mkdir -p /app/data /run/nocap-guard/panel /run/nocap-guard/proxy \
  && chown -R 1000:1000 /app/data /run/nocap-guard
 WORKDIR /app
+COPY --from=buildx /out/docker-buildx /usr/libexec/docker/cli-plugins/docker-buildx
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /repo/apps/server/dist ./dist
