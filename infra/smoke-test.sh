@@ -132,7 +132,9 @@ wait_for "a database" 150 sh -c "docker ps --filter label=nocap.database=$db --f
 must "logs" sh -c "curl -fsS -b '$JAR' '$URL/api/applications/$web/logs' | grep -q nginx"
 must "Traefik finds the app" sh -c \
   "curl -sk --resolve smoke.example.com:443:127.0.0.1 https://smoke.example.com | grep -q 'Welcome to nginx'"
-curl -sk --resolve smoke.example.com:443:127.0.0.1 -o /dev/null 'https://smoke.example.com/?key=private' || true
+# Like a browser: requests from curl and other bots are left out of the pages that people opened.
+curl -sk -A 'Mozilla/5.0 (Nocap smoke test)' --resolve smoke.example.com:443:127.0.0.1 -o /dev/null \
+  'https://smoke.example.com/?key=private' || true
 counted() { call GET /api/monitoring/traffic | grep -q 'smoke\.example\.com/'; }
 wait_for "requests are counted" 150 counted
 must_not "visitor addresses and what comes after the ? are not written down" sh -c \
