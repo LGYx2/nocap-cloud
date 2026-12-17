@@ -24,7 +24,7 @@ import type { AppContext } from "../app";
 import { audit } from "../audit";
 import { secretBox } from "../crypto";
 import { repoFullName } from "../git";
-import { HttpError, parseBody, requireAuth } from "../http";
+import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
 import {
   findApplication,
   findDeployment,
@@ -41,6 +41,7 @@ type IdParams = { Params: { id: string } };
 
 export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
   const { db, config, runtime, deployer, git } = ctx;
+  const { recent, once } = confirmGuards(db);
 
   const record = (
     request: FastifyRequest,
@@ -132,7 +133,10 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
         )
         .returning({ id: applications.id });
       if (!created) throw new Error("Application was not created");
-      await record(request, "application.created", created.id, { source: input.source });
+      await record(request, "application.created", created.id, {
+        name: input.name,
+        source: input.source,
+      });
       // GitLab needs a webhook per project; GitHub sends pushes through the app's own webhook.
       if (input.source === "git" && input.gitProviderId && input.autoDeploy) {
         const provider = await git.get(input.gitProviderId);
@@ -161,7 +165,10 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       if (input.repoUrl) changes.repoFullName = repoFullName(input.repoUrl);
       if (Object.keys(changes).length > 0) {
         await db.update(applications).set(changes).where(eq(applications.id, current.id));
-        await record(request, "application.updated", current.id, { fields: Object.keys(changes) });
+        await record(request, "application.updated", current.id, {
+          name: current.name,
+          fields: Object.keys(changes),
+        });
       }
       return { application: await findApplication(db, current.id) };
     },
@@ -169,7 +176,7 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.delete<IdParams>(
     "/api/applications/:id",
-    { preHandler: requireAuth },
+    { preHandler: [requireAuth, once] },
     async (request, reply) => {
       const current = await findApplication(db, request.params.id);
       if (current.status === "building") {
@@ -201,7 +208,10 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
         );
       if (active) throw new HttpError(409, "A deployment of this app is already in progress.");
       const id = await deployer.enqueue(current.id, current.lastDeployment ? "redeploy" : "manual");
-      await record(request, "deployment.created", id, { application: current.id });
+      await record(request, "deployment.created", id, {
+        name: current.name,
+        application: current.id,
+      });
       return reply.code(202).send({ deployment: await findDeployment(db, id) });
     },
   );
@@ -281,7 +291,7 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
         .update(applications)
         .set({ status: action === "stop" ? "stopped" : "running" })
         .where(eq(applications.id, current.id));
-      await record(request, `application.${action}`, current.id);
+      await record(request, `application.${action}`, current.id, { name: current.name });
       return { application: await findApplication(db, current.id) };
     },
   );
@@ -322,6 +332,12 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       const input = parseBody(domainInputSchema, request, reply);
       if (!input) return;
       const current = await findApplication(db, request.params.id);
+      if (input.hostname === (await git.panelHost())) {
+        return reply.code(400).send({
+          error: "Check the highlighted fields",
+          fields: { hostname: "This is the panel's own domain" },
+        });
+      }
       const [taken] = await db
         .select({ id: domains.id })
         .from(domains)
@@ -352,21 +368,36 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
 
   // ---------------------------------------------------------------- environment
 
+  // Names only. The values come from /env/reveal, after a confirmation.
   app.get<IdParams>("/api/applications/:id/env", { preHandler: requireAuth }, async (request) => {
     const current = await findApplication(db, request.params.id);
     const rows = await db
-      .select()
+      .select({ key: envVars.key })
       .from(envVars)
       .where(eq(envVars.applicationId, current.id))
       .orderBy(envVars.key);
-    const linked = await linkedVariables(current.id);
-    if (rows.length === 0) return { vars: [], linked };
-    const box = secretBox(config.NOCAP_SECRET);
     return {
-      vars: rows.map((row) => ({ key: row.key, value: box.open(row.valueEnc) })),
-      linked,
+      vars: rows.map((row) => ({ key: row.key, value: null })),
+      linked: await linkedVariables(current.id),
     };
   });
+
+  app.post<IdParams>(
+    "/api/applications/:id/env/reveal",
+    { preHandler: [requireAuth, recent] },
+    async (request) => {
+      const current = await findApplication(db, request.params.id);
+      const rows = await db
+        .select()
+        .from(envVars)
+        .where(eq(envVars.applicationId, current.id))
+        .orderBy(envVars.key);
+      await record(request, "env.viewed", current.id, { name: current.name });
+      if (rows.length === 0) return { vars: [] };
+      const box = secretBox(config.NOCAP_SECRET);
+      return { vars: rows.map((row) => ({ key: row.key, value: box.open(row.valueEnc) })) };
+    },
+  );
 
   app.put<IdParams>(
     "/api/applications/:id/env",
@@ -382,21 +413,33 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
           error: `${clash.key} comes from a linked database. Unlink it first or use another name.`,
         });
       }
+      await recent(request);
       const box = secretBox(config.NOCAP_SECRET);
       await db.transaction(async (tx) => {
+        const saved = new Map(
+          (await tx.select().from(envVars).where(eq(envVars.applicationId, current.id))).map(
+            (row) => [row.key, row.valueEnc],
+          ),
+        );
+        // The panel does not know the values it has not shown, so it sends only the names.
+        const unknown = input.vars.find((v) => v.value == null && !saved.has(v.key));
+        if (unknown) throw new HttpError(400, `Enter a value for ${unknown.key}.`);
         await tx.delete(envVars).where(eq(envVars.applicationId, current.id));
         if (input.vars.length > 0) {
           await tx.insert(envVars).values(
             input.vars.map((v) => ({
               applicationId: current.id,
               key: v.key,
-              valueEnc: box.seal(v.value),
+              valueEnc: v.value == null ? (saved.get(v.key) ?? "") : box.seal(v.value),
             })),
           );
         }
       });
-      await record(request, "env.updated", current.id, { keys: input.vars.map((v) => v.key) });
-      return { vars: input.vars };
+      await record(request, "env.updated", current.id, {
+        name: current.name,
+        keys: input.vars.map((v) => v.key),
+      });
+      return { vars: input.vars.map((v) => ({ key: v.key, value: null })) };
     },
   );
 }

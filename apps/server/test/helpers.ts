@@ -5,7 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import type { FastifyInstance } from "fastify";
-import { migrationsFolder, schema, type Database } from "@nocap/db";
+import { migrationsFolder, schema, sessions, type Database } from "@nocap/db";
 import { buildApp } from "../src/app";
 import { loadConfig } from "../src/config";
 import { DatabaseService } from "../src/databases";
@@ -109,6 +109,20 @@ export const admin = {
   email: "admin@example.com",
   password: "correct horse battery",
 };
+
+/** Confirms every open session, as if the person had just used their passkey. */
+export async function confirm(t: TestContext): Promise<void> {
+  const now = new Date();
+  await t.db.update(sessions).set({ confirmedAt: now, confirmationUnusedAt: now });
+}
+
+/** All cookies from a response, to act like the same browser in the next request. */
+export function cookies(setCookie: string | string[] | undefined): string {
+  return [setCookie ?? []]
+    .flat()
+    .map((header) => header.split(";")[0])
+    .join("; ");
+}
 
 /** Returns the session cookie from a response as a `name=value` string for the next request. */
 export function sessionCookie(setCookie: string | string[] | undefined): string {

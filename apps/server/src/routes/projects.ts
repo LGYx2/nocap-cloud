@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { applications, databases, projects, type Database } from "@nocap/db";
 import { projectInputSchema, projectUpdateSchema, type Project } from "@nocap/shared";
 import { audit } from "../audit";
-import { HttpError, parseBody, requireAuth } from "../http";
+import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
 import type { AppContext } from "../app";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -70,6 +70,7 @@ export async function projectRoutes(app: FastifyInstance, ctx: AppContext): Prom
         userId: request.user?.id,
         targetType: "project",
         targetId: created.id,
+        metadata: { name: input.name },
         ip: request.ip,
       },
       request.log,
@@ -102,6 +103,7 @@ export async function projectRoutes(app: FastifyInstance, ctx: AppContext): Prom
             userId: request.user?.id,
             targetType: "project",
             targetId: current.id,
+            metadata: { name: current.name },
             ip: request.ip,
           },
           request.log,
@@ -113,7 +115,7 @@ export async function projectRoutes(app: FastifyInstance, ctx: AppContext): Prom
 
   app.delete<{ Params: { id: string } }>(
     "/api/projects/:id",
-    { preHandler: requireAuth },
+    { preHandler: [requireAuth, confirmGuards(db).once] },
     async (request, reply) => {
       const current = await findProject(db, request.params.id);
       const apps = await db

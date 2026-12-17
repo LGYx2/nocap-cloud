@@ -3,8 +3,10 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { migrationsFolder, schema } from "@nocap/db";
 import { buildApp } from "./app";
+import { setUpAudit } from "./audit";
 import { deleteExpiredSessions } from "./auth/sessions";
 import { loadConfig } from "./config";
+import { resetAccess } from "./reset-access";
 
 const config = loadConfig();
 
@@ -18,6 +20,20 @@ const db = drizzle(client, { schema });
 
 await migrate(db, { migrationsFolder });
 
+if (process.argv[2] === "reset-access") {
+  setUpAudit(db, config.NOCAP_SECRET);
+  const reset = await resetAccess(db);
+  console.log(
+    reset
+      ? `\nSign in with:\n  Email     ${reset.email}\n  Password  ${reset.password}\n\n` +
+          "Two-factor sign in, passkeys, the address list and all sessions were cleared.\n" +
+          "Change the password and add a passkey again in Security.\n"
+      : "There is no account yet. Open the panel to create one.",
+  );
+  await client.end({ timeout: 5 });
+  process.exit(0);
+}
+
 const app = await buildApp({ db, config }, logger);
 await app.deployer.recover();
 await app.databases.recover();
@@ -27,7 +43,7 @@ void app.monitor.tick();
 
 const cleanup = setInterval(
   () => {
-    deleteExpiredSessions(db).catch((err: unknown) =>
+    deleteExpiredSessions(db, config.SESSION_IDLE_DAYS).catch((err: unknown) =>
       app.log.error({ err }, "session cleanup failed"),
     );
   },

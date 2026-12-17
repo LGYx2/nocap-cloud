@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  bigserial,
   boolean,
   index,
   integer,
@@ -29,6 +30,11 @@ export const users = pgTable(
     email: text("email").notNull(),
     name: text("name").notNull(),
     passwordHash: text("password_hash").notNull(),
+    /** Two-factor secret, encrypted. Set while enrolling; it counts once `totpEnabledAt` is set. */
+    totpSecretEnc: text("totp_secret_enc"),
+    totpEnabledAt: timestamp("totp_enabled_at", { withTimezone: true }),
+    /** The last 30-second step a code was accepted for, so a code works only once. */
+    totpLastStep: bigint("totp_last_step", { mode: "number" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -40,16 +46,73 @@ export const sessions = pgTable(
   "sessions",
   {
     id: text("id").primaryKey(),
+    /** Names the session in the panel, so the token's hash never leaves the server. */
+    publicId: uuid("public_id").notNull().defaultRandom(),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    /** When the person last proved who they are. Opens secrets for a few minutes. */
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    /** A confirmation that has not been spent yet. A dangerous action uses it up. */
+    confirmationUnusedAt: timestamp("confirmation_unused_at", { withTimezone: true }),
     ip: text("ip"),
     userAgent: text("user_agent"),
     createdAt: createdAt(),
   },
-  (t) => [index("sessions_user_id_idx").on(t.userId)],
+  (t) => [
+    index("sessions_user_id_idx").on(t.userId),
+    uniqueIndex("sessions_public_id_unique").on(t.publicId),
+  ],
 );
+
+/** Passkeys. Only the public half is here; the private key never leaves the person's device. */
+export const passkeys = pgTable(
+  "passkeys",
+  {
+    /** Credential id from the device, base64url. */
+    id: text("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** COSE public key, base64url. */
+    publicKey: text("public_key").notNull(),
+    counter: bigint("counter", { mode: "number" }).notNull(),
+    transports: jsonb("transports").$type<string[]>(),
+    /** The panel's hostname when it was created. A passkey only works there. */
+    rpId: text("rp_id").notNull(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("passkeys_user_id_idx").on(t.userId)],
+);
+
+/** One-time codes for when the phone or passkey is lost. Stored as hashes. */
+export const recoveryCodes = pgTable(
+  "recovery_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+  },
+  (t) => [index("recovery_codes_user_id_idx").on(t.userId)],
+);
+
+/** Browsers that have signed in before. A sign-in from any other one sends an alert. */
+export const knownDevices = pgTable("known_devices", {
+  /** SHA-256 hash of the device cookie. */
+  id: text("id").primaryKey(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: createdAt(),
+});
 
 /** Key-value settings for the install, such as `setup_completed`. */
 export const settings = pgTable("settings", {
@@ -62,15 +125,22 @@ export const auditLogs = pgTable(
   "audit_logs",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    /** Order of writing. */
+    seq: bigserial("seq", { mode: "number" }).notNull(),
     userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
     action: text("action").notNull(),
     targetType: text("target_type"),
     targetId: text("target_id"),
     metadata: jsonb("metadata"),
     ip: text("ip"),
+    /** Keyed hash over this entry and the one before it, so edits and gaps can be found. */
+    hash: text("hash"),
     createdAt: createdAt(),
   },
-  (t) => [index("audit_logs_created_at_idx").on(t.createdAt)],
+  (t) => [
+    index("audit_logs_created_at_idx").on(t.createdAt),
+    uniqueIndex("audit_logs_seq_unique").on(t.seq),
+  ],
 );
 
 export const projects = pgTable("projects", {

@@ -1,6 +1,8 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
+import type { Database } from "@nocap/db";
 import type { ApiError } from "@nocap/shared";
+import { CONFIRM_FOR, spendConfirmation } from "./auth/sessions";
 
 /** An error with an HTTP status that is safe to show to the user. */
 export class HttpError extends Error {
@@ -10,6 +12,32 @@ export class HttpError extends Error {
   ) {
     super(message);
   }
+}
+
+/** The panel answers this by asking for a passkey or password, then repeats the request. */
+export class ConfirmError extends HttpError {
+  constructor() {
+    super(403, "Confirm it is you to continue");
+  }
+}
+
+/**
+ * For signed-in routes that reveal secrets or cannot be undone.
+ * `recent`: a confirmation (or sign-in) from the last few minutes is enough.
+ * `once`: needs a new confirmation each time, and uses it up.
+ */
+export function confirmGuards(db: Database) {
+  return {
+    recent: async (request: FastifyRequest): Promise<void> => {
+      const at = request.session?.confirmedAt;
+      if (!at || Date.now() - at.getTime() > CONFIRM_FOR) throw new ConfirmError();
+    },
+    once: async (request: FastifyRequest): Promise<void> => {
+      if (!request.session || !(await spendConfirmation(db, request.session.id))) {
+        throw new ConfirmError();
+      }
+    },
+  };
 }
 
 /**

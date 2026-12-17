@@ -14,7 +14,7 @@ import { audit } from "../audit";
 import { secretBox } from "../crypto";
 import { databaseRow, findDatabase, loadDatabases } from "../databases";
 import { connectionUrl, ENGINE_SPECS, generatePassword } from "../engines";
-import { HttpError, parseBody, requireAuth } from "../http";
+import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
 import { short } from "../runtime";
 import { UUID } from "../views";
 
@@ -24,6 +24,7 @@ type IdParams = { Params: { id: string } };
 
 export async function databaseRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
   const { db, config, runtime, databases: service } = ctx;
+  const { recent, once } = confirmGuards(db);
 
   const record = (
     request: FastifyRequest,
@@ -82,7 +83,7 @@ export async function databaseRoutes(app: FastifyInstance, ctx: AppContext): Pro
         })
         .returning();
       if (!row) throw new Error("Database was not created");
-      await record(request, "database.created", row.id, { engine: row.engine });
+      await record(request, "database.created", row.id, { name: row.name, engine: row.engine });
       service.start(row);
       return reply.code(201).send({ database: await findDatabase(db, row.id) });
     },
@@ -94,11 +95,11 @@ export async function databaseRoutes(app: FastifyInstance, ctx: AppContext): Pro
 
   app.get<IdParams>(
     "/api/databases/:id/connection",
-    { preHandler: requireAuth },
+    { preHandler: [requireAuth, recent] },
     async (request): Promise<DatabaseConnection> => {
       const row = await databaseRow(db, request.params.id);
       const password = service.password(row);
-      await record(request, "database.connection_viewed", row.id);
+      await record(request, "database.connection_viewed", row.id, { name: row.name });
       return { password, url: connectionUrl(row, password) };
     },
   );
@@ -125,7 +126,7 @@ export async function databaseRoutes(app: FastifyInstance, ctx: AppContext): Pro
           .set({ status: action === "stop" ? "stopped" : "running", error: null })
           .where(eq(databases.id, row.id));
       }
-      await record(request, `database.${action}`, row.id);
+      await record(request, `database.${action}`, row.id, { name: row.name });
       return { database: await findDatabase(db, row.id) };
     },
   );
@@ -157,6 +158,7 @@ export async function databaseRoutes(app: FastifyInstance, ctx: AppContext): Pro
         const names = [...new Set(current.links.map((link) => link.applicationName))].join(", ");
         throw new HttpError(409, `Unlink it from ${names} first.`);
       }
+      await once(request);
       const keepData = request.query.keepData === "true";
       await service.destroy(current.id, keepData).catch(() => {
         throw new HttpError(503, "Docker is not reachable on this server.");
@@ -211,7 +213,11 @@ export async function databaseRoutes(app: FastifyInstance, ctx: AppContext): Pro
         .values({ databaseId: row.id, applicationId: target.id, variable })
         .returning({ id: databaseLinks.id });
       if (!link) throw new Error("Link was not created");
-      await record(request, "database.linked", row.id, { application: target.id, variable });
+      await record(request, "database.linked", row.id, {
+        name: row.name,
+        application: target.id,
+        variable,
+      });
       return reply.code(201).send({ database: await findDatabase(db, row.id) });
     },
   );

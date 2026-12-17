@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { gitProviders } from "@nocap/db";
 import type { Application, GitProvider } from "@nocap/shared";
 import { githubAppJwt, repoFullName } from "../src/git";
-import { admin, createTestApp, sessionCookie, type TestContext } from "./helpers";
+import { admin, confirm, createTestApp, sessionCookie, type TestContext } from "./helpers";
 
 let t: TestContext;
 let cookie: string;
@@ -186,6 +186,7 @@ describe("GitHub", () => {
 
 describe("GitLab", () => {
   it("checks the token, lists projects and adds the webhook for deploy on push", async () => {
+    await confirm(t);
     await call("PATCH", "/api/settings", { panelUrl: "https://panel.example.com" });
     const bad = await call("POST", "/api/git-providers/gitlab", { token: "glpat-wrong-token" });
     expect(bad.statusCode).toBe(400);
@@ -249,18 +250,20 @@ describe("deploy hook", () => {
       image: "nginx:alpine",
     });
     const app = created.json().application as Application;
-    expect(app.deployToken).toMatch(/^[a-f0-9]{64}$/);
+    expect(app).not.toHaveProperty("deployToken");
+    const { deployToken } = (await call("GET", `/api/applications/${app.id}/deploy-token`)).json();
+    expect(deployToken).toMatch(/^[a-f0-9]{64}$/);
 
     expect((await t.app.inject({ method: "POST", url: "/api/hooks/deploy/abc" })).statusCode).toBe(
       404,
     );
-    const ok = await t.app.inject({ method: "POST", url: `/api/hooks/deploy/${app.deployToken}` });
+    const ok = await t.app.inject({ method: "POST", url: `/api/hooks/deploy/${deployToken}` });
     expect(ok.statusCode).toBe(202);
     await t.deployer.idle();
 
     const reset = (await call("POST", `/api/applications/${app.id}/deploy-token`)).json();
-    expect(reset.deployToken).not.toBe(app.deployToken);
-    const old = await t.app.inject({ method: "POST", url: `/api/hooks/deploy/${app.deployToken}` });
+    expect(reset.deployToken).not.toBe(deployToken);
+    const old = await t.app.inject({ method: "POST", url: `/api/hooks/deploy/${deployToken}` });
     expect(old.statusCode).toBe(404);
   });
 });
@@ -268,6 +271,7 @@ describe("deploy hook", () => {
 describe("settings and helpers", () => {
   it("validates and clears the panel address", async () => {
     expect((await call("PATCH", "/api/settings", { panelUrl: "not a url" })).statusCode).toBe(400);
+    await confirm(t);
     const cleared = (await call("PATCH", "/api/settings", { panelUrl: "" })).json();
     expect(cleared.settings.panelUrl).toBeNull();
     expect(cleared.settings.secretConfigured).toBe(true);

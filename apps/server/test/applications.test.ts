@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { envVars } from "@nocap/db";
 import type { Application, Deployment } from "@nocap/shared";
 import { traefikLabels } from "../src/runtime";
-import { admin, createTestApp, sessionCookie, type TestContext } from "./helpers";
+import { admin, confirm, createTestApp, sessionCookie, type TestContext } from "./helpers";
 
 let t: TestContext;
 let cookie: string;
@@ -103,6 +103,10 @@ describe("applications", () => {
 
     await deploy(app.id);
     expect(t.runtime.containerList).toHaveLength(1);
+    const asked = await call("DELETE", `/api/applications/${app.id}`);
+    expect(asked.statusCode).toBe(403);
+    expect(asked.json().confirm).toBe(true);
+    await confirm(t);
     const res = await call("DELETE", `/api/applications/${app.id}`);
     expect(res.statusCode).toBe(204);
     expect(t.runtime.containerList).toHaveLength(0);
@@ -307,7 +311,9 @@ describe("environment variables", () => {
     expect(
       rows.every((row) => row.valueEnc.startsWith("v1.") && !row.valueEnc.includes("s3cret")),
     ).toBe(true);
-    const back = (await call("GET", `/api/applications/${app.id}/env`)).json();
+    const names = (await call("GET", `/api/applications/${app.id}/env`)).json();
+    expect(names.vars.every((v: { value: unknown }) => v.value === null)).toBe(true);
+    const back = (await call("POST", `/api/applications/${app.id}/env/reveal`)).json();
     expect(back.vars).toEqual([
       { key: "API_KEY", value: "s3cret" },
       { key: "MULTI", value: "line one\nline two" },

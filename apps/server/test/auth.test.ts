@@ -29,7 +29,7 @@ describe("health", () => {
 describe("first-run setup", () => {
   it("needs setup on a fresh install", async () => {
     const res = await t.app.inject({ method: "GET", url: "/api/setup/status" });
-    expect(res.json()).toEqual({ needsSetup: true });
+    expect(res.json()).toEqual({ needsSetup: true, codeRequired: false });
   });
 
   it("creates the admin, signs them in and stores only a password hash", async () => {
@@ -46,7 +46,7 @@ describe("first-run setup", () => {
     expect(stored?.passwordHash).not.toContain(admin.password);
 
     const status = await t.app.inject({ method: "GET", url: "/api/setup/status" });
-    expect(status.json()).toEqual({ needsSetup: false });
+    expect(status.json()).toEqual({ needsSetup: false, codeRequired: false });
   });
 
   it("normalises the email to lower case", async () => {

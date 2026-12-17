@@ -216,6 +216,7 @@ function ConnectionPanel({ db }: { db: ManagedDatabase }) {
               variant="ghost"
               className="h-7 px-2"
               onClick={() => setReveal((v) => !v)}
+              disabled={reveal && connection.isFetching}
               aria-label={reveal ? "Hide password" : "Show password"}
             >
               {reveal ? <EyeOffIcon /> : <EyeIcon />}

@@ -103,7 +103,15 @@ export class GitService {
 
   async panelUrl(): Promise<string | null> {
     const [row] = await this.db.select().from(settings).where(eq(settings.key, PANEL_URL_KEY));
-    return typeof row?.value === "string" ? row.value : null;
+    if (typeof row?.value === "string") return row.value;
+    return this.config.NOCAP_DOMAIN ? `https://${this.config.NOCAP_DOMAIN}` : null;
+  }
+
+  /** The panel's own hostname. No app may take it, or it could answer in the panel's place. */
+  async panelHost(): Promise<string | null> {
+    if (this.config.NOCAP_DOMAIN) return this.config.NOCAP_DOMAIN.toLowerCase();
+    const url = await this.panelUrl();
+    return url ? new URL(url).hostname.toLowerCase() : null;
   }
 
   async setPanelUrl(url: string | null): Promise<void> {
@@ -461,7 +469,14 @@ export class GitService {
   async cloneUrl(providerId: string, repoUrl: string): Promise<{ url: string; secret: string }> {
     const row = await this.row(providerId);
     const url = new URL(repoUrl);
+    // The token may only go to the server it belongs to. Without this, changing an app's
+    // repository address to another host would send the token there.
+    const sendTokenTo = (home: string) => {
+      if (url.origin === new URL(home).origin) return;
+      throw new HttpError(400, `This account can only read repositories on ${new URL(home).host}.`);
+    };
     if (row.type === "github") {
+      sendTokenTo("https://github.com");
       const cfg = this.read<GithubConfig>(row);
       const token = await this.githubTokenFor(cfg, repoFullName(repoUrl));
       url.username = "x-access-token";
@@ -469,6 +484,7 @@ export class GitService {
       return { url: url.toString(), secret: token };
     }
     const cfg = this.read<GitlabConfig>(row);
+    sendTokenTo(cfg.baseUrl);
     url.username = "oauth2";
     url.password = cfg.token;
     return { url: url.toString(), secret: cfg.token };

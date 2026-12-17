@@ -8,19 +8,21 @@
 // the demo build, so zod never reaches the normal panel bundle.
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import {
+  accessSettingsSchema,
   applicationInputSchema,
   applicationUpdateSchema,
   databaseInputSchema,
   databaseLinkSchema,
   domainInputSchema,
   envVarsSchema,
+  passwordChangeSchema,
+  type ActivityEntry,
   type ApiError,
   type Application,
   type AppStatus,
   type DatabaseEngine,
   type Deployment,
   type Domain,
-  type EnvVar,
   type GitProvider,
   type GitRepo,
   type Incident,
@@ -32,11 +34,13 @@ import {
   type Overview,
   type Project,
   type PublicUser,
+  type SecurityOverview,
+  type SessionInfo,
 } from "@nocap/shared";
 import { DATABASE_ENGINES, stackFromImage, type StackId } from "@nocap/shared/catalog";
 import { PROJECT_DESCRIPTION_MAX, PROJECT_NAME_MAX } from "@nocap/shared/constants";
 
-const STORAGE_KEY = "nocap-demo-v5";
+const STORAGE_KEY = "nocap-demo-v6";
 
 const DEMO_GITHUB: GitProvider = {
   id: "9a000000-0000-4000-8000-000000000001",
@@ -85,7 +89,9 @@ interface DemoLink {
 
 /** How long a new demo database shows as starting. */
 const DB_START_MS = 6000;
-type DemoApp = Omit<Application, "projectName" | "domains" | "lastDeployment">;
+type DemoApp = Omit<Application, "projectName" | "domains" | "lastDeployment"> & {
+  deployToken: string;
+};
 type DemoDeployment = Omit<Deployment, "applicationName" | "projectId"> & {
   /** Planned outcome, revealed when the script ends. */
   outcome: "running" | "failed";
@@ -102,9 +108,15 @@ export interface DemoState {
   /** Host of the alert webhook, when one is set. */
   alertHost: string | null;
   domains: Domain[];
-  env: Record<string, EnvVar[]>;
+  env: Record<string, Array<{ key: string; value: string }>>;
   providers: GitProvider[];
   panelUrl: string | null;
+  security: Omit<SecurityOverview, "sessions" | "passkeysAvailable"> & { allowed: string[] };
+  sessions: SessionInfo[];
+  activity: ActivityEntry[];
+  /** When the visitor last confirmed, and whether a dangerous action already used it. */
+  confirmedAt: number;
+  confirmationUnused: boolean;
 }
 
 export interface DemoResponse {
@@ -436,6 +448,9 @@ export function seedState(now = Date.now()): DemoState {
       ],
       [ingest]: [{ key: "KAFKA_BROKERS", value: "kafka:9092" }],
     },
+    ...demoSecurity(now),
+    confirmedAt: 0,
+    confirmationUnused: false,
   };
 }
 
@@ -710,8 +725,10 @@ const newest = <T extends { createdAt: string }>(list: T[]) =>
 
 function toApplication(state: DemoState, app: DemoApp): Application {
   const last = newest(state.deployments.filter((d) => d.applicationId === app.id))[0];
+  const rest: Partial<DemoApp> = { ...app };
+  delete rest.deployToken; // has its own endpoint, behind a confirmation
   return {
-    ...app,
+    ...(rest as Omit<DemoApp, "deployToken">),
     projectName: state.projects.find((p) => p.id === app.projectId)?.name ?? "",
     domains: state.domains.filter((d) => d.applicationId === app.id).map((d) => d.hostname),
     lastDeployment: last ? toDeployment(state, last) : null,
@@ -967,6 +984,210 @@ function monitoredServices(state: DemoState, range: MonitorRange, now: number): 
   ];
 }
 
+// ---------------------------------------------------------------- security
+
+function demoSecurity(now: number): Pick<DemoState, "security" | "sessions" | "activity"> {
+  const entry = (
+    hours: number,
+    action: string,
+    metadata: Record<string, unknown> | null = null,
+    ip = "203.0.113.7",
+  ): Omit<ActivityEntry, "seq"> => ({
+    id: newId(),
+    action,
+    user: action === "auth.login_failed" ? null : DEMO_USER.name,
+    targetType: null,
+    targetId: null,
+    metadata,
+    ip,
+    createdAt: hoursAgo(hours, now),
+  });
+  const history = [
+    entry(0.2, "auth.login", { device: "Chrome on Windows", newDevice: false }),
+    entry(3, "env.updated", { name: "API" }),
+    entry(3.1, "env.viewed", { name: "API" }),
+    entry(9, "auth.login_failed", null, "198.51.100.23"),
+    entry(26, "deployment.created", { name: "API" }),
+    entry(30, "auth.login", { device: "Safari on iPhone", newDevice: true }, "203.0.113.40"),
+    entry(51, "security.passkey_added", { name: "Work laptop" }),
+    entry(52, "domain.created", { hostname: "api.meridian.example" }),
+    entry(53, "project.created", { name: "Meridian API" }),
+    entry(700, "setup.completed"),
+  ];
+  return {
+    security: {
+      totpEnabled: false,
+      recoveryCodesLeft: 10,
+      passkeys: [
+        {
+          id: newId(),
+          name: "Work laptop",
+          rpId: "panel.example.com",
+          lastUsedAt: hoursAgo(3, now),
+          createdAt: hoursAgo(51, now),
+        },
+      ],
+      allowed: [],
+    },
+    sessions: [
+      {
+        id: newId(),
+        current: true,
+        ip: "203.0.113.7",
+        device: "Chrome on Windows",
+        lastSeenAt: hoursAgo(0, now),
+        createdAt: hoursAgo(0.2, now),
+      },
+      {
+        id: newId(),
+        current: false,
+        ip: "203.0.113.40",
+        device: "Safari on iPhone",
+        lastSeenAt: hoursAgo(5, now),
+        createdAt: hoursAgo(30, now),
+      },
+    ],
+    activity: history.map((item, i) => ({ ...item, seq: history.length - i })),
+  };
+}
+
+const ID = "/[^/]+$";
+/** What the real server asks to confirm: every time, or when the last one is too old. */
+const CONFIRM_ONCE = [
+  new RegExp(`^DELETE /api/(projects|applications|databases|git-providers|security/passkeys)${ID}`),
+  /^PATCH \/api\/settings$/,
+  /^PUT \/api\/(monitoring\/alerts|security\/(password|access))$/,
+  /^(POST|DELETE) \/api\/security\/totp$/,
+  /^POST \/api\/security\/(passkeys\/options|recovery-codes)$/,
+];
+const CONFIRM_RECENT = [
+  /^(GET|POST) \/api\/applications\/[^/]+\/deploy-token$/,
+  /^POST \/api\/applications\/[^/]+\/env\/reveal$/,
+  /^PUT \/api\/applications\/[^/]+\/env$/,
+  /^GET \/api\/databases\/[^/]+\/connection$/,
+];
+
+export function needsConfirmation(
+  state: DemoState,
+  method: string,
+  fullPath: string,
+  now: number,
+): DemoResponse | null {
+  if (!state.signedIn) return null;
+  const route = `${method} ${fullPath.split("?")[0]}`;
+  const fresh = now - state.confirmedAt < 5 * 60_000;
+  const once = CONFIRM_ONCE.some((pattern) => pattern.test(route));
+  if (!once && !CONFIRM_RECENT.some((pattern) => pattern.test(route))) return null;
+  if (fresh && (!once || state.confirmationUnused)) {
+    if (once) state.confirmationUnused = false;
+    return null;
+  }
+  return { status: 403, data: { error: "Confirm it is you to continue", confirm: true } };
+}
+
+const demoCodes = () =>
+  Array.from({ length: 10 }, () => newId().replaceAll("-", "").slice(0, 16).toUpperCase()).map(
+    (code) => code.replace(/(.{4})(?=.)/g, "$1-"),
+  );
+
+function securityRoutes(
+  state: DemoState,
+  route: string,
+  path: string,
+  body: Body,
+  now: number,
+): DemoResponse | null {
+  const { security } = state;
+  const confirmed = () => {
+    state.confirmedAt = now;
+    state.confirmationUnused = true;
+    return ok(undefined, 204);
+  };
+  const id = path.split("/").at(-1);
+  switch (route) {
+    case "GET /api/auth/confirm":
+      return ok({ passkey: security.passkeys.length > 0, code: false });
+    case "POST /api/auth/confirm":
+      return body?.password
+        ? confirmed()
+        : fail(400, "Check the highlighted fields", { password: "Enter any password" });
+    case "POST /api/auth/confirm/passkey/options":
+    case "POST /api/security/passkeys/options":
+      return ok({ challengeId: "demo", options: {} });
+    case "POST /api/auth/confirm/passkey":
+      return confirmed();
+    case "GET /api/security": {
+      const { totpEnabled, passkeys, recoveryCodesLeft } = security;
+      return ok({
+        totpEnabled,
+        passkeys,
+        recoveryCodesLeft,
+        sessions: state.sessions,
+        passkeysAvailable: true,
+      });
+    }
+    case "POST /api/security/passkeys": {
+      const first = security.passkeys.length === 0 && !security.totpEnabled;
+      security.passkeys.push({
+        id: newId(),
+        name: String(body?.name ?? "").trim() || "Passkey",
+        rpId: "panel.example.com",
+        lastUsedAt: null,
+        createdAt: new Date(now).toISOString(),
+      });
+      if (first) security.recoveryCodesLeft = 10;
+      return ok({ recoveryCodes: first ? demoCodes() : null }, 201);
+    }
+    case "POST /api/security/totp": {
+      const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+      return ok({ secret, uri: `otpauth://totp/Nocap%20Cloud:demo?secret=${secret}` });
+    }
+    case "POST /api/security/totp/enable":
+      if (!/^\d{6}$/.test(String(body?.code ?? ""))) {
+        return fail(400, "Check the highlighted fields", { code: "Type any 6 digits" });
+      }
+      security.totpEnabled = true;
+      security.recoveryCodesLeft = 10;
+      return ok({ recoveryCodes: demoCodes() });
+    case "DELETE /api/security/totp":
+      security.totpEnabled = false;
+      return ok(undefined, 204);
+    case "POST /api/security/recovery-codes":
+      security.recoveryCodesLeft = 10;
+      return ok({ recoveryCodes: demoCodes() });
+    case "PUT /api/security/password": {
+      const input = parse(passwordChangeSchema, body);
+      if (isResponse(input)) return input;
+      state.sessions = state.sessions.filter((s) => s.current);
+      return ok({ signedOut: 1 });
+    }
+    case "DELETE /api/security/sessions":
+      state.sessions = state.sessions.filter((s) => s.current);
+      return ok({ signedOut: 1 });
+    case "GET /api/security/access":
+      return ok({ access: { allowed: security.allowed, current: "203.0.113.7" } });
+    case "PUT /api/security/access": {
+      const input = parse(accessSettingsSchema, body);
+      if (isResponse(input)) return input;
+      security.allowed = input.allowed;
+      return ok({ access: { allowed: security.allowed, current: "203.0.113.7" } });
+    }
+    case "GET /api/activity":
+      return ok({ entries: state.activity, next: null });
+    case "GET /api/activity/check":
+      return ok({ ok: true, checked: state.activity.length, brokenAt: null });
+  }
+  if (route.startsWith("DELETE /api/security/passkeys/")) {
+    security.passkeys = security.passkeys.filter((key) => key.id !== id);
+    return ok(undefined, 204);
+  }
+  if (route.startsWith("DELETE /api/security/sessions/")) {
+    state.sessions = state.sessions.filter((session) => session.id !== id);
+    return ok(undefined, 204);
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- router
 
 /** Answers one API call against `state`, changing it in place like the real server would. */
@@ -983,7 +1204,7 @@ export function handle(
   advance(state, now);
 
   if (route === "GET /api/health") return ok({ status: "ok", version: "demo" });
-  if (route === "GET /api/setup/status") return ok({ needsSetup: false });
+  if (route === "GET /api/setup/status") return ok({ needsSetup: false, codeRequired: false });
   if (route === "POST /api/setup") return fail(409, "Setup is already done. Sign in instead.");
 
   if (route === "POST /api/auth/login") {
@@ -997,7 +1218,16 @@ export function handle(
     return ok({ user: DEMO_USER });
   }
 
+  if (route === "POST /api/auth/passkey/options") return ok({ challengeId: "demo", options: {} });
+  if (route === "POST /api/auth/passkey/login") {
+    state.signedIn = true;
+    return ok({ user: DEMO_USER });
+  }
+
   if (!state.signedIn) return fail(401, "Sign in to continue");
+
+  const security = securityRoutes(state, route, path, body, now);
+  if (security) return security;
 
   if (route === "GET /api/auth/me") return ok({ user: DEMO_USER });
   if (route === "POST /api/auth/logout") {
@@ -1407,8 +1637,8 @@ export function handle(
       return ok({ deployment: toDeployment(state, deployment) }, 202);
     }
 
-    if (sub === "deploy-token" && method === "POST") {
-      app.deployToken = newId().replaceAll("-", "").repeat(2);
+    if (sub === "deploy-token") {
+      if (method === "POST") app.deployToken = newId().replaceAll("-", "").repeat(2);
       return ok({ deployToken: app.deployToken });
     }
 
@@ -1458,8 +1688,10 @@ export function handle(
     }
 
     if (sub === "env" && method === "GET") {
-      return ok({ vars: state.env[app.id] ?? [], linked: linkedVariables(state, app.id) });
+      const vars = (state.env[app.id] ?? []).map((v) => ({ key: v.key, value: null }));
+      return ok({ vars, linked: linkedVariables(state, app.id) });
     }
+    if (sub === "env/reveal" && method === "POST") return ok({ vars: state.env[app.id] ?? [] });
     if (sub === "env" && method === "PUT") {
       const input = parse(envVarsSchema, body);
       if (isResponse(input)) return input;
@@ -1471,8 +1703,13 @@ export function handle(
           `${clash.key} comes from a linked database. Unlink it first or use another name.`,
         );
       }
-      state.env[app.id] = [...input.vars].sort((a, b) => a.key.localeCompare(b.key));
-      return ok({ vars: input.vars });
+      const saved = new Map((state.env[app.id] ?? []).map((v) => [v.key, v.value]));
+      const vars = input.vars.map((v) => ({
+        key: v.key,
+        value: v.value ?? saved.get(v.key) ?? "",
+      }));
+      state.env[app.id] = vars.sort((a, b) => a.key.localeCompare(b.key));
+      return ok({ vars: vars.map((v) => ({ key: v.key, value: null })) });
     }
   }
 
@@ -1516,7 +1753,8 @@ export async function demoRequest(
   state ??= loadState();
   // A short pause, so loading states show like they do against a real server.
   await new Promise((resolve) => setTimeout(resolve, 120));
-  const response = handle(state, method, path, body as Body);
+  const asked = needsConfirmation(state, method, path, Date.now());
+  const response = asked ?? handle(state, method, path, body as Body);
   saveState(state);
   return response;
 }

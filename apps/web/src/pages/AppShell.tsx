@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import type { ComponentType, ReactNode, SVGProps } from "react";
 import { api } from "../api";
+import { ConfirmGate } from "../components/confirm-gate";
 import {
   ActivityIcon,
   ArrowLeftIcon,
@@ -10,6 +11,7 @@ import {
   DatabaseIcon,
   FolderIcon,
   GitBranchIcon,
+  HistoryIcon,
   LockIcon,
   LogOutIcon,
   MonitorIcon,
@@ -17,6 +19,7 @@ import {
   RocketIcon,
   ServerIcon,
   SettingsIcon,
+  ShieldIcon,
   SunIcon,
 } from "../components/icons";
 import { cn, Logo } from "../components/ui";
@@ -28,7 +31,7 @@ type IconType = ComponentType<SVGProps<SVGSVGElement>>;
 
 /**
  * Main pages. `short` is the label in the phone's bottom tab bar, which has room for five;
- * on phones, databases are reached from their project and Git providers from Settings.
+ * on phones, databases are reached from their project and the others from Settings.
  */
 const main = [
   { to: "/", label: "Dashboard", short: "Home", icon: DashboardIcon, exact: true, tab: true },
@@ -69,6 +72,22 @@ const main = [
     label: "Git providers",
     short: "Git",
     icon: GitBranchIcon,
+    exact: false,
+    tab: false,
+  },
+  {
+    to: "/security",
+    label: "Security",
+    short: "Security",
+    icon: ShieldIcon,
+    exact: false,
+    tab: false,
+  },
+  {
+    to: "/activity",
+    label: "Activity",
+    short: "Activity",
+    icon: HistoryIcon,
     exact: false,
     tab: false,
   },
@@ -248,6 +267,7 @@ export function AppShell() {
             ))}
         </ul>
       </nav>
+      <ConfirmGate />
     </div>
   );
 }

@@ -36,6 +36,13 @@
       "when": 1794480268440,
       "tag": "0004_monitoring",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797206599283,
+      "tag": "0005_account_security",
+      "breakpoints": true
     }
   ]
 }

@@ -103,8 +103,6 @@ export interface Application {
   gitProvider: { id: string; type: "github" | "gitlab"; name: string } | null;
   /** Deploy on every push to the branch (connected accounts) or deploy hook call. */
   autoDeploy: boolean;
-  /** Secret part of the deploy hook URL: POST /api/hooks/deploy/<token>. */
-  deployToken: string;
   branch: string;
   dockerfilePath: string;
   image: string | null;
@@ -180,7 +178,8 @@ export const envVarsSchema = z.object({
           .min(1, { error: "Enter a name" })
           .max(ENV_KEY_MAX)
           .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, { error: "Letters, numbers and _ only" }),
-        value: z.string().max(ENV_VALUE_MAX, { error: "Value is too long" }),
+        /** Left out, or null, keeps the value that is already saved. */
+        value: z.string().max(ENV_VALUE_MAX, { error: "Value is too long" }).nullish(),
       }),
     )
     .max(ENV_VARS_MAX, { error: `Up to ${ENV_VARS_MAX} variables` })
@@ -192,7 +191,8 @@ export type EnvVarsInput = z.input<typeof envVarsSchema>;
 
 export interface EnvVar {
   key: string;
-  value: string;
+  /** Null until someone confirms it is them and asks to see the values. */
+  value: string | null;
 }
 
 /** A variable the app gets from a linked database on every deploy. */

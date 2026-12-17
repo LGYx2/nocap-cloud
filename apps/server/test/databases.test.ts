@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Application, ManagedDatabase } from "@nocap/shared";
 import { parseSize, parseStats } from "../src/runtime";
-import { admin, createTestApp, sessionCookie, type TestContext } from "./helpers";
+import { admin, confirm, createTestApp, sessionCookie, type TestContext } from "./helpers";
 
 let t: TestContext;
 let cookie: string;
@@ -216,6 +216,7 @@ describe("databases", () => {
     expect(blocked.json().error).toContain("Storefront");
 
     expect((await call("DELETE", `/api/database-links/${link.id}`)).statusCode).toBe(204);
+    await confirm(t);
     expect((await call("DELETE", `/api/databases/${database.id}`)).statusCode).toBe(204);
     expect(t.runtime.databaseList).toHaveLength(0);
     expect(t.runtime.volumes.size).toBe(0);
@@ -224,12 +225,14 @@ describe("databases", () => {
 
   it("keeps the volume when asked", async () => {
     const database = await createDatabase();
+    await confirm(t);
     await call("DELETE", `/api/databases/${database.id}?keepData=true`);
     expect(t.runtime.volumes.size).toBe(1);
   });
 
   it("removes databases and their data when the project is deleted", async () => {
     await createDatabase();
+    await confirm(t);
     expect((await call("DELETE", `/api/projects/${projectId}`)).statusCode).toBe(204);
     expect(t.runtime.databaseList).toHaveLength(0);
     expect(t.runtime.volumes.size).toBe(0);

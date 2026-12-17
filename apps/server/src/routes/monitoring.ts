@@ -17,7 +17,7 @@ import type { AppContext } from "../app";
 import { audit } from "../audit";
 import { secretBox } from "../crypto";
 import { loadDatabases } from "../databases";
-import { HttpError, parseBody, requireAuth } from "../http";
+import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
 import { ALERT_WEBHOOK_KEY } from "../monitor";
 import { serverStats } from "../server-stats";
 import { loadApplications, UUID } from "../views";
@@ -231,6 +231,8 @@ export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): P
   app.put("/api/monitoring/alerts", { preHandler: requireAuth }, async (request, reply) => {
     const input = parseBody(alertSettingsSchema, request, reply);
     if (!input) return;
+    // Alerts report strange sign-ins, so a stranger must not be able to switch them off.
+    await confirmGuards(db).once(request);
     if (input.webhookUrl) {
       // The address is a secret: whoever has it can post to the channel.
       const value = secretBox(config.NOCAP_SECRET).seal(input.webhookUrl);
