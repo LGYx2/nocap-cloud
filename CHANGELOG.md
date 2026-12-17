@@ -74,5 +74,11 @@ All notable changes to this project are documented here. The format follows
   with a limit on processes. Apps can get a memory and CPU limit.
 - The installer ignored `--version` and the latest release, and asked for an image named after the
   Ubuntu version.
+- Releases are signed. The installer checks the signature of its files and of the image, and changes
+  nothing when it does not match.
+- `sudo nocap update` saves the database first and goes back by itself when the new version does not
+  start. `sudo nocap rollback` does the same by hand.
+- The panel says when a newer version is out, and marks the ones that fix security problems.
+- Updated packages with known flaws, and every change is now scanned: code, dependencies and image.
 - Builds and clones no longer see the panel's own settings, and a Dockerfile link cannot point
   outside its repository.

@@ -32,8 +32,11 @@ ENV NODE_ENV=production \
     NOCAP_VERSION=${NOCAP_VERSION}
 # git clones apps; the Docker CLI (with BuildKit) builds and runs them through the Docker guard.
 # Versions follow the pinned node:22-alpine base; pinning apk versions breaks on every Alpine update.
+# The panel only needs node itself. npm and yarn would add hundreds of packages to keep safe.
 # hadolint ignore=DL3018
 RUN apk add --no-cache git docker-cli docker-cli-buildx \
+ && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
+      /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
  && mkdir -p /app/data /run/nocap-guard/panel /run/nocap-guard/proxy \
  && chown -R 1000:1000 /app/data /run/nocap-guard
 WORKDIR /app

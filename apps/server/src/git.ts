@@ -13,6 +13,7 @@ import type { GitProvider, GitRepo, PanelSettings } from "@nocap/shared";
 import type { Config } from "./config";
 import { secretBox } from "./crypto";
 import { HttpError } from "./http";
+import { UpdateCheck } from "./updates";
 
 export type Fetch = typeof fetch;
 
@@ -91,6 +92,7 @@ export class GitService {
     string,
     { providerId: string; panelUrl: string; expires: number }
   >();
+  private readonly updates: UpdateCheck;
   /** Small in-memory cache for GitHub installations and tokens. */
   private readonly cache = new Map<string, { value: unknown; expires: number }>();
 
@@ -98,7 +100,9 @@ export class GitService {
     private readonly db: Database,
     private readonly config: Config,
     private readonly http: Fetch = fetch,
-  ) {}
+  ) {
+    this.updates = new UpdateCheck(config, http);
+  }
 
   // ---------------------------------------------------------------- settings
 
@@ -111,6 +115,7 @@ export class GitService {
       version: this.config.NOCAP_VERSION,
       secretConfigured: Boolean(this.config.NOCAP_SECRET),
       dockerNetwork: this.config.DOCKER_NETWORK,
+      update: this.updates.get(),
     };
   }
 

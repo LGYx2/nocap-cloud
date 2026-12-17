@@ -13,6 +13,7 @@ import {
 } from "../components/icons";
 import { Alert, Button, cn, Field } from "../components/ui";
 import { meQuery, queryClient, settingsQuery } from "../queries";
+import { UpdateNotice } from "../components/update-notice";
 import { PageHeader, ThemeSwitch } from "./AppShell";
 
 function Row({ label, value, good }: { label: string; value: string; good?: boolean }) {
@@ -103,6 +104,8 @@ export function SettingsPage() {
             <Alert>{error.message}</Alert>
           </div>
         ) : null}
+
+        <UpdateNotice className="mt-6" />
 
         <form
           onSubmit={submit}

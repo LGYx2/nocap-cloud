@@ -218,5 +218,49 @@ must_not "and not in public" panel_open
 must "the way back in" sh -c "nocap reset-access | grep -q Password"
 rm -f "$JAR"
 
+step "Updates"
+projects() { docker exec nocap-postgres psql -U nocap -At -c 'select name from projects order by name' | tr '\n' ' '; }
+add_project() { docker exec nocap-postgres psql -U nocap -q -c "insert into projects (name) values ('$1')"; }
+next() { # <version>: installs it, the way "nocap update" does
+  NOCAP_LOCAL_FILES="$HERE" NOCAP_SKIP_OS_CHECK=1 NOCAP_START_TRIES="${2:-60}" \
+    sh "$HERE/install.sh" --version "$1" > /tmp/update.log 2>&1
+}
+version_is() { curl -fsS "$URL/api/health" | grep -q "\"version\":\"$1\""; }
+printf 'FROM ghcr.io/lgyx2/nocap:ci\nENV NOCAP_VERSION=ci2\n' | docker build -q -t ghcr.io/lgyx2/nocap:ci2 - >/dev/null
+printf 'FROM ghcr.io/lgyx2/nocap:ci\nENV NOCAP_VERSION=broken\nCMD ["false"]\n' \
+  | docker build -q -t ghcr.io/lgyx2/nocap:broken - >/dev/null
+
+if next broken 5; then fail "a broken version must not count as installed"; fi
+grep -E '==>|warning|error' /tmp/update.log || true
+must "a broken version is undone by itself" version_is ci
+only_one() { found=$(projects); echo "$found"; [ "$found" = "one " ]; }
+must "with its data" only_one
+next ci2 || { cat /tmp/update.log; fail "an update"; }
+must "an update" version_is ci2
+must "a backup was made" sh -c 'ls /opt/nocapcloud/backups/*-ci.dump'
+add_project later
+must "going back" nocap rollback --yes
+must "to the old version" version_is ci
+must "and the data from then" only_one
+must "the app ran through all of it" sh -c "[ \"\$(docker inspect -f '{{.RestartCount}} {{.State.Running}}' '$web_c')\" = '0 true' ]"
+
+step "A release that is not signed"
+rm -rf /tmp/fake && mkdir -p /tmp/fake/v9.9.9
+cp "$HERE/install.sh" "$HERE/nocap.sh" "$HERE/docker-compose.yml" /tmp/fake/v9.9.9/
+(cd /tmp/fake/v9.9.9 && sha256sum install.sh nocap.sh docker-compose.yml > SHA256SUMS)
+echo '{}' > /tmp/fake/v9.9.9/SHA256SUMS.sigstore.json
+python3 -m http.server 8099 --bind 127.0.0.1 --directory /tmp/fake >/dev/null 2>&1 &
+server=$!
+sleep 1
+refuses_unsigned() {
+  if NOCAP_RELEASES_URL=http://127.0.0.1:8099 NOCAP_SKIP_OS_CHECK=1 \
+    sh "$HERE/install.sh" --version v9.9.9 > /tmp/fake.log 2>&1; then return 1; fi
+  cat /tmp/fake.log
+  grep -q 'The signature of v9.9.9 is not valid' /tmp/fake.log
+}
+must "is refused" refuses_unsigned
+kill "$server"
+must "and nothing changed" version_is ci
+
 [ "$FAILED" -eq 0 ] || fail "$FAILED checks"
 printf '\nEverything works.\n'

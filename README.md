@@ -150,6 +150,9 @@ The panel controls your server, so it protects itself:
 - **Projects are separate.** Each has its own network, so an app cannot reach the databases or apps
   of another project, nor the panel. Apps can get a memory and CPU limit under **Settings**.
 
+- **Signed releases.** The installer only accepts files and images signed by this repository's release
+  workflow. See [Updates](docs/updates.md).
+
 **Locked out?** On the server, this makes a new password, and clears passkeys, two-factor codes,
 the address list and all sessions:
 
@@ -163,6 +166,9 @@ link that `sudo nocap guide` shows.
 What this does not cover: an app you deploy runs its own code on your server and can use the
 internet. Containers separate apps well, but they share one Linux kernel, so do not run code you do
 not trust next to things that matter.
+
+The guard does not look inside builds. Someone who takes over the panel could still start a build that
+uses the server's network, and reach services that only listen on the server itself.
 
 ## Develop
 

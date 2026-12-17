@@ -214,11 +214,11 @@ export async function buildApp(
       wildcard: false,
       // We set cache-control ourselves below; the plugin default would overwrite it.
       cacheControl: false,
-      setHeaders: (res, path) => {
+      setHeaders: (reply, path) => {
         // Vite puts hashed files in /assets, so they can be cached forever.
         // Normalise separators so this also works on Windows during development.
         const immutable = path.replaceAll("\\", "/").includes("/assets/");
-        res.setHeader(
+        reply.header(
           "cache-control",
           immutable ? "public, max-age=31536000, immutable" : "no-cache",
         );

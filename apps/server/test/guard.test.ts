@@ -139,6 +139,7 @@ describe("path rules", () => {
     ["POST", "/swarm/init"],
     ["POST", "/containers/x/update"],
     ["PUT", "/containers/x/archive"],
+    ["POST", "/images/load"],
   ])("the panel cannot %s %s", (method, path) => {
     expect(panelRule(method, `/v1.47${path}`).kind).toBe("refuse");
   });

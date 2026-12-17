@@ -67,6 +67,16 @@ export interface PanelSettings {
   /** NOCAP_SECRET is set, so secrets can be stored. */
   secretConfigured: boolean;
   dockerNetwork: string;
+  /** A newer release, when there is one. */
+  update: UpdateNotice | null;
+}
+
+export interface UpdateNotice {
+  version: string;
+  /** This release, or one skipped on the way to it, fixes a security problem. */
+  security: boolean;
+  /** Release notes. */
+  url: string;
 }
 
 export const settingsUpdateSchema = z.object({
