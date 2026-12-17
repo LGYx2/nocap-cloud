@@ -8,6 +8,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -201,6 +202,8 @@ export const applications = pgTable(
     dockerfilePath: text("dockerfile_path").notNull().default("Dockerfile"),
     image: text("image"),
     port: integer("port"),
+    /** The page Nocap asks for once a minute to see if the app answers. */
+    healthPath: text("health_path").notNull().default("/"),
     /** Runs in the new image before traffic moves to it, for database migrations. */
     releaseCommand: text("release_command"),
     /** Most memory the app may use, in MB. Null: no limit. */
@@ -239,6 +242,8 @@ export const deployments = pgTable(
     commitSha: text("commit_sha"),
     commitMessage: text("commit_message"),
     imageTag: text("image_tag"),
+    /** The port its container listens on. The app's own port may change before the next one. */
+    port: integer("port"),
     status: deploymentStatusEnum("status").notNull().default("queued"),
     /** What started it: "manual", "redeploy" or, later, "push". */
     trigger: text("trigger").notNull().default("manual"),
@@ -261,6 +266,16 @@ export const domains = pgTable(
       .references(() => applications.id, { onDelete: "cascade" }),
     hostname: text("hostname").notNull(),
     https: boolean("https").notNull().default(true),
+    /** Sends visitors on to this other domain of the app instead of opening it. */
+    redirectTo: text("redirect_to"),
+    /** What the last look at its DNS and certificate found. */
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    pointsHere: boolean("points_here").notNull().default(false),
+    pointsTo: text("points_to"),
+    ipv6: text("ipv6"),
+    hasCertificate: boolean("has_certificate").notNull().default(false),
+    /** When it first pointed here. Before that, asking for a certificate would only fail. */
+    pointedAt: timestamp("pointed_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("domains_hostname_unique").on(sql`lower(${t.hostname})`)],
@@ -276,10 +291,29 @@ export const envVars = pgTable(
       .references(() => applications.id, { onDelete: "cascade" }),
     key: text("key").notNull(),
     valueEnc: text("value_enc").notNull(),
+    /** Available while the image is built, and in the running container. */
+    build: boolean("build").notNull().default(false),
+    run: boolean("run").notNull().default(true),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex("env_vars_app_key_unique").on(t.applicationId, t.key)],
+);
+
+/** Variables every app of a project gets, unless the app sets the same name itself. */
+export const sharedVars = pgTable(
+  "shared_vars",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    valueEnc: text("value_enc").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("shared_vars_project_key_unique").on(t.projectId, t.key)],
 );
 
 export const databaseEngineEnum = pgEnum("database_engine", [
@@ -374,17 +408,125 @@ export const uptimeChecks = pgTable(
   (t) => [index("uptime_checks_app_at_idx").on(t.applicationId, t.at)],
 );
 
+/** Addresses outside this server that Nocap also checks. */
+export const addressChecks = pgTable("address_checks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+  url: text("url").notNull(),
+  everyMinutes: integer("every_minutes").notNull().default(1),
+  createdAt: createdAt(),
+});
+
+/**
+ * Checks counted per day, kept for 30 days. Reading a month of them one by one would be slow.
+ * `target` is an application or an address check.
+ */
+export const uptimeDays = pgTable(
+  "uptime_days",
+  {
+    /** "2026-01-31", in UTC. */
+    day: text("day").notNull(),
+    target: uuid("target").notNull(),
+    total: integer("total").notNull(),
+    failed: integer("failed").notNull(),
+    /** Answer times added up, for the average. */
+    msSum: bigint("ms_sum", { mode: "number" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.target, t.day] })],
+);
+
+/** Requests of each app added up, in slots of a minute, a quarter of an hour and two hours. */
+export const trafficSlots = pgTable(
+  "traffic_slots",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    /** Width of the slot in seconds. */
+    step: integer("step").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+    requests: integer("requests").notNull(),
+    errors: integer("errors").notNull(),
+    /** How many answers took how long. The limits are in traffic.ts of the server. */
+    buckets: integer("buckets").array().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.applicationId, t.step, t.at] })],
+);
+
+/** Requests for each address, views of each page and where they came from, by the hour. */
+export const trafficCounts = pgTable(
+  "traffic_counts",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"path" | "page" | "source">().notNull(),
+    hour: timestamp("hour", { withTimezone: true }).notNull(),
+    name: text("name").notNull(),
+    requests: integer("requests").notNull(),
+    errors: integer("errors").notNull(),
+    buckets: integer("buckets").array().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.applicationId, t.kind, t.hour, t.name] })],
+);
+
+/** Places that get alerts. */
+export const alertChannels = pgTable("alert_channels", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  type: text("type").$type<"slack" | "discord" | "telegram" | "webhook">().notNull(),
+  /** The part that is fine to show: the host, or the chat. */
+  hint: text("hint").notNull(),
+  /** Address or token, encrypted like environment variables. */
+  secretEnc: text("secret_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+/** What is worth a message. */
+export const alertRules = pgTable("alert_rules", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind")
+    .$type<
+      | "down"
+      | "deploy_failed"
+      | "server_disk"
+      | "server_memory"
+      | "app_memory"
+      | "app_cpu"
+      | "app_errors"
+      | "app_slow"
+      | "log_line"
+    >()
+    .notNull(),
+  /** Null: every project. */
+  projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+  /** Null: every app. */
+  applicationId: uuid("application_id").references(() => applications.id, { onDelete: "cascade" }),
+  /** Percent, MB for the memory of an app, or milliseconds for slow answers. */
+  threshold: real("threshold"),
+  minutes: integer("minutes"),
+  /** For "log_line": the text to look for. */
+  text: text("text"),
+  enabled: boolean("enabled").notNull().default(true),
+  /** Channel ids. Null: all of them. */
+  channels: jsonb("channels").$type<string[]>(),
+  createdAt: createdAt(),
+});
+
 /** Things that went wrong: an app stopped answering, a deploy failed, the server is full. */
 export const incidents = pgTable(
   "incidents",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    /** "app_down", "deploy_failed", "server_memory" or "server_disk". */
+    /** One of IncidentKind in the shared package. */
     kind: text("kind").notNull(),
-    /** Application id, or null for the server. */
+    /** Application or address check, or null for the server. */
     targetId: text("target_id"),
     title: text("title").notNull(),
     detail: text("detail"),
+    /** The rule that opened it, when there is one. */
+    ruleId: uuid("rule_id"),
+    /** What people wrote about it afterwards. */
+    note: text("note"),
     startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
     /** Null while it is still going on. */
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),

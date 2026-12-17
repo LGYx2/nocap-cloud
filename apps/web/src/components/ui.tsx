@@ -1,8 +1,41 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  SelectHTMLAttributes,
+  ReactNode,
+} from "react";
 import { useId } from "react";
 
 export function cn(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(" ");
+}
+
+const BUTTON =
+  "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-50";
+
+/** A link that looks like an outline button. */
+export const buttonLink = `${BUTTON} border border-input bg-card hover:bg-accent`;
+
+/** Native dropdown, the same height as the buttons beside it. */
+export const selectClass =
+  "h-9 min-w-0 rounded-lg border border-input bg-card px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+
+/** The look of one choice in a row. The chosen one is dark. */
+export const filterClass = (active: boolean) =>
+  cn(
+    "h-9 rounded-lg border px-3.5 text-sm font-medium whitespace-nowrap tabular-nums transition-colors",
+    active
+      ? "border-primary bg-primary text-primary-foreground"
+      : "border-input bg-card hover:bg-accent",
+  );
+
+/** One choice in a row of filters. */
+export function FilterButton({
+  active,
+  className,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { active: boolean }) {
+  return <button type="button" className={cn(filterClass(active), className)} {...props} />;
 }
 
 export function Button({
@@ -15,12 +48,11 @@ export function Button({
   return (
     <button
       className={cn(
-        "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-50",
-        variant === "primary" && "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
-        variant === "outline" && "border bg-background shadow-xs hover:bg-accent",
+        BUTTON,
+        variant === "primary" && "bg-primary text-primary-foreground hover:bg-primary/90",
+        variant === "outline" && "border border-input bg-card hover:bg-accent",
         variant === "ghost" && "hover:bg-accent",
-        variant === "destructive" &&
-          "bg-destructive text-background shadow-xs hover:bg-destructive/90",
+        variant === "destructive" && "bg-destructive text-background hover:bg-destructive/90",
         className,
       )}
       {...props}
@@ -48,7 +80,7 @@ export function Field({ label, hint, error, className, ...props }: FieldProps) {
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         className={cn(
-          "h-9 w-full rounded-lg border px-3 text-sm shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 bg-field",
+          "h-9 w-full rounded-lg border px-3 text-sm transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 bg-field",
           error ? "border-destructive ring-destructive/20" : "border-input",
         )}
         {...props}
@@ -62,6 +94,25 @@ export function Field({ label, hint, error, className, ...props }: FieldProps) {
           {hint}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
+  label: string;
+}
+
+/** A labelled dropdown, to stand beside a Field. */
+export function Select({ label, className, children, ...props }: SelectProps) {
+  const id = useId();
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-2", className)}>
+      <label htmlFor={id} className="text-sm leading-none font-medium">
+        {label}
+      </label>
+      <select id={id} className={cn(selectClass, "w-full disabled:opacity-60")} {...props}>
+        {children}
+      </select>
     </div>
   );
 }

@@ -12,7 +12,7 @@ import { Alert, Button, Field } from "../components/ui";
 import { formatDate, timeAgo } from "../lib/format";
 import { addPasskey, passkeyError, passkeysSupported } from "../lib/passkeys";
 import { accessQuery, queryClient, securityQuery, settingsQuery } from "../queries";
-import { PageHeader } from "./AppShell";
+import { Page } from "./AppShell";
 
 const refresh = () => queryClient.invalidateQueries({ queryKey: securityQuery.queryKey });
 const fieldsOf = (error: unknown) => (error instanceof ApiRequestError ? error.fields : {});
@@ -23,46 +23,46 @@ export function SecurityPage() {
   const protectedBySecond = security && (security.totpEnabled || security.passkeys.length > 0);
 
   return (
-    <>
-      <PageHeader crumbs={[{ label: "Security" }]} />
-      <main className="mx-auto max-w-3xl px-4 py-6 md:px-8 md:py-8">
-        <h1 className="text-2xl font-semibold tracking-tight">Security</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+    <Page
+      narrow
+      crumbs={[{ label: "Settings", link: { to: "/settings" } }, { label: "Security" }]}
+      title="Security"
+      description={
+        <>
           How you sign in, and who can reach this panel. Everything that happens is in{" "}
           <Link to="/activity" className="font-medium text-foreground underline">
             Activity
           </Link>
           .
-        </p>
-        {error ? (
-          <div className="mt-6">
-            <Alert>{error.message}</Alert>
-          </div>
-        ) : !security ? (
-          <div className="mt-6 h-64 animate-pulse rounded-2xl bg-muted/50" />
-        ) : (
-          <div className="mt-6 flex flex-col gap-6">
-            {protectedBySecond ? null : (
-              <div className="flex items-start gap-3 rounded-2xl border bg-card px-5 py-4 text-sm shadow-xs">
-                <AlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-                <p>
-                  <span className="font-medium">Only your password protects this panel.</span>{" "}
-                  <span className="text-muted-foreground">
-                    This panel controls your server. Add a passkey or two-factor codes, so a stolen
-                    password is not enough.
-                  </span>
-                </p>
-              </div>
-            )}
-            <PasskeysPanel security={security} onCodes={setCodes} />
-            <CodesPanel security={security} onCodes={setCodes} />
-            <PasswordPanel />
-            <SessionsPanel security={security} />
-            <ReachPanel />
-            <AccessPanel />
-          </div>
-        )}
-      </main>
+        </>
+      }
+    >
+      {error ? (
+        <Alert>{error.message}</Alert>
+      ) : !security ? (
+        <div className="h-64 animate-pulse rounded-2xl bg-muted/50" />
+      ) : (
+        <div className="flex flex-col gap-5">
+          {protectedBySecond ? null : (
+            <div className="flex items-start gap-3 rounded-2xl border bg-card px-5 py-4 text-sm">
+              <AlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <p>
+                <span className="font-medium">Only your password protects this panel.</span>{" "}
+                <span className="text-muted-foreground">
+                  This panel controls your server. Add a passkey or two-factor codes, so a stolen
+                  password is not enough.
+                </span>
+              </p>
+            </div>
+          )}
+          <PasskeysPanel security={security} onCodes={setCodes} />
+          <CodesPanel security={security} onCodes={setCodes} />
+          <PasswordPanel />
+          <SessionsPanel security={security} />
+          <ReachPanel />
+          <AccessPanel />
+        </div>
+      )}
       <Dialog
         open={codes !== null}
         onClose={() => setCodes(null)}
@@ -71,7 +71,7 @@ export function SecurityPage() {
       >
         {codes ? <RecoveryCodes codes={codes} onDone={() => setCodes(null)} /> : null}
       </Dialog>
-    </>
+    </Page>
   );
 }
 
@@ -582,7 +582,7 @@ function AccessPanel() {
         spellCheck={false}
         placeholder={"203.0.113.7\n10.8.0.0/24"}
         aria-describedby={`${id}-hint`}
-        className="mt-2 w-full rounded-lg border border-input bg-field p-3 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className="mt-2 w-full rounded-lg border border-input bg-field p-3 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
       />
       <p id={`${id}-hint`} className="mt-1 text-sm text-muted-foreground">
         One address or range per line. You are on{" "}

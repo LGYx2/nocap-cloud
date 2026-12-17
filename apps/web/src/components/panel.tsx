@@ -6,6 +6,7 @@ import { Button, cn } from "./ui";
 export function Panel({
   title,
   description,
+  actions,
   children,
   footer,
   danger,
@@ -13,6 +14,8 @@ export function Panel({
 }: {
   title: string;
   description?: ReactNode;
+  /** Buttons beside the title. */
+  actions?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   danger?: boolean;
@@ -21,14 +24,21 @@ export function Panel({
   return (
     <section
       className={cn(
-        "overflow-hidden rounded-2xl border bg-card shadow-xs",
+        "overflow-hidden rounded-2xl border bg-card",
         danger && "border-destructive/40",
         className,
       )}
     >
       <div className="p-5">
-        <h3 className={cn("text-sm font-semibold", danger && "text-destructive")}>{title}</h3>
-        {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+          <div className="min-w-0 flex-[1_1_14rem]">
+            <h3 className={cn("text-sm font-semibold", danger && "text-destructive")}>{title}</h3>
+            {description ? (
+              <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+            ) : null}
+          </div>
+          {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+        </div>
         <div className="mt-4">{children}</div>
       </div>
       {footer ? (
@@ -55,12 +65,21 @@ async function copyText(text: string): Promise<void> {
 }
 
 /** A copy button that confirms for a moment after copying. */
-export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
+export function CopyButton({
+  value,
+  label = "Copy",
+  className,
+}: {
+  value: string;
+  label?: string;
+  className?: string;
+}) {
   const [copied, setCopied] = useState(false);
   return (
     <Button
       type="button"
       variant="outline"
+      className={className}
       onClick={() => {
         void copyText(value).then(() => {
           setCopied(true);

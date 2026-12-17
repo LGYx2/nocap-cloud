@@ -1,8 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { envVars } from "@nocap/db";
+import { envVars, sessions, sharedVars } from "@nocap/db";
 import type { Application, Deployment } from "@nocap/shared";
-import { traefikLabels } from "../src/runtime";
 import { admin, confirm, createTestApp, sessionCookie, type TestContext } from "./helpers";
 
 let t: TestContext;
@@ -132,7 +131,6 @@ describe("deployments", () => {
     expect(t.runtime.calls[0]).toBe("clone https://github.com/acme/storefront.git main");
     const run = t.runtime.runs[0];
     expect(run?.env).toEqual({ DATABASE_URL: "postgres://x" });
-    expect(run?.domains).toEqual(["shop.example.com"]);
 
     const current = (await call("GET", `/api/applications/${app.id}`)).json().application;
     expect(current.status).toBe("running");
@@ -159,6 +157,137 @@ describe("deployments", () => {
     expect(t.runtime.containerList[0]?.deploymentId).toBe(second.id);
     const old = (await call("GET", `/api/deployments/${first.id}`)).json().deployment;
     expect(old.status).toBe("superseded");
+  });
+
+  it("goes back to a version that was live, without a build or the release command", async () => {
+    const app = await createGitApp();
+    await call("PATCH", `/api/applications/${app.id}`, { releaseCommand: "npm run migrate" });
+    const first = await deploy(app.id);
+    const second = await deploy(app.id);
+    t.runtime.calls.length = 0;
+    const goBack = (id: string) => call("POST", `/api/deployments/${id}/go-back`);
+
+    expect((await goBack(second.id)).statusCode).toBe(409);
+    const res = await goBack(first.id);
+    expect(res.statusCode).toBe(202);
+    await t.deployer.idle();
+
+    const { id } = res.json().deployment;
+    const deployment = (await call("GET", `/api/deployments/${id}`)).json().deployment;
+    expect(deployment).toMatchObject({
+      status: "running",
+      trigger: "go_back",
+      imageTag: first.imageTag,
+      commitSha: first.commitSha,
+    });
+    expect(t.runtime.runs.at(-1)?.image).toBe(first.imageTag);
+    expect(t.runtime.calls.filter((c) => /^(clone|build|pull) /.test(c))).toEqual([]);
+    expect(t.runtime.releases).toHaveLength(2);
+    expect(t.runtime.containerList).toHaveLength(1);
+    const log = (await call("GET", `/api/deployments/${id}/logs`)).json().text;
+    expect(log).toContain("The release command is not run");
+    // The version it left can come back too. The one that is live again cannot.
+    expect((await goBack(first.id)).statusCode).toBe(409);
+    expect((await goBack(second.id)).statusCode).toBe(202);
+  });
+
+  it("gives every app the project's shared variables, and its own value wins", async () => {
+    const web = await createGitApp();
+    const docs = await createGitApp({ name: "Docs" });
+    const url = `/api/projects/${projectId}/variables`;
+    const vars = [
+      { key: "API_URL", value: "https://api.acme.example" },
+      { key: "SUPPORT_EMAIL", value: "help@acme.example" },
+    ];
+    await t.db.update(sessions).set({ confirmedAt: new Date(0) });
+    expect((await call("PUT", url, { vars })).statusCode).toBe(403);
+    expect((await call("POST", `${url}/reveal`)).statusCode).toBe(403);
+    await confirm(t);
+    await call("PUT", `/api/applications/${docs.id}/env`, {
+      vars: [{ key: "API_URL", value: "own" }],
+    });
+    const saved = await call("PUT", url, { vars });
+    expect(saved.json().vars).toEqual([
+      { key: "API_URL", value: null, usedBy: ["Storefront"] },
+      { key: "SUPPORT_EMAIL", value: null, usedBy: ["Docs", "Storefront"] },
+    ]);
+    expect((await t.db.select().from(sharedVars))[0]?.valueEnc).not.toContain("acme");
+
+    await deploy(web.id);
+    expect(t.runtime.runs.at(-1)?.env).toMatchObject({ API_URL: vars[0]?.value });
+    await deploy(docs.id);
+    expect(t.runtime.runs.at(-1)?.env).toMatchObject({
+      API_URL: "own",
+      SUPPORT_EMAIL: "help@acme.example",
+    });
+
+    // A name without a value keeps the saved one. A new name needs a value.
+    const keep = await call("PUT", url, { vars: [{ key: "API_URL" }] });
+    expect(keep.statusCode).toBe(200);
+    expect((await call("POST", `${url}/reveal`)).json().vars).toEqual([vars[0]]);
+    expect((await call("PUT", url, { vars: [{ key: "NEW" }] })).statusCode).toBe(400);
+    const env = (await call("GET", `/api/applications/${web.id}/env`)).json();
+    expect(env.shared).toEqual(["API_URL"]);
+  });
+
+  it("gives variables to the build, the running app or both", async () => {
+    const app = await createGitApp();
+    const url = `/api/applications/${app.id}/env`;
+    const save = (vars: object[]) => call("PUT", url, { vars });
+    await confirm(t);
+    const saved = await save([
+      { key: "NEXT_PUBLIC_SITE", value: "acme" },
+      { key: "NPM_TOKEN", value: "npm-secret", build: true, run: false },
+      { key: "SMTP", value: "smtp-secret" },
+    ]);
+    expect(saved.json().vars).toEqual([
+      { key: "NEXT_PUBLIC_SITE", value: null, build: true, run: true },
+      { key: "NPM_TOKEN", value: null, build: true, run: false },
+      { key: "SMTP", value: null, build: false, run: true },
+    ]);
+    expect((await call("GET", url)).json().vars).toEqual(saved.json().vars);
+    await call("PUT", `/api/projects/${projectId}/variables`, {
+      vars: [
+        { key: "VITE_API", value: "shared" },
+        { key: "SUPPORT", value: "help" },
+        { key: "NPM_TOKEN", value: "other" },
+      ],
+    });
+
+    const deployment = await deploy(app.id);
+    expect(t.runtime.buildArgs.at(-1)).toEqual({
+      VITE_API: "shared",
+      NEXT_PUBLIC_SITE: "acme",
+      NPM_TOKEN: "npm-secret",
+    });
+    expect(t.runtime.runs.at(-1)?.env).toMatchObject({
+      VITE_API: "shared",
+      SUPPORT: "help",
+      NEXT_PUBLIC_SITE: "acme",
+      SMTP: "smtp-secret",
+    });
+    expect(t.runtime.runs.at(-1)?.env).not.toHaveProperty("NPM_TOKEN");
+    const log = (await call("GET", `/api/deployments/${deployment.id}/logs`)).json().text;
+    expect(log).toContain("Build variables: VITE_API, NEXT_PUBLIC_SITE, NPM_TOKEN");
+    expect(log).not.toContain("npm-secret");
+
+    const nowhere = await save([{ key: "A", value: "1", build: false, run: false }]);
+    expect(nowhere.statusCode).toBe(400);
+  });
+
+  it("does not go back to a failed version or to an image that is gone", async () => {
+    const app = await createGitApp();
+    const first = await deploy(app.id);
+    t.runtime.crashOnStart = true;
+    const failed = await deploy(app.id);
+    await deploy(app.id);
+    const goBack = (id: string) => call("POST", `/api/deployments/${id}/go-back`);
+    expect((await goBack(failed.id)).statusCode).toBe(409);
+    t.runtime.goneImages.add(first.imageTag ?? "");
+    const res = await goBack(first.id);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe("That version is no longer on the server.");
+    expect((await goBack("nope")).statusCode).toBe(404);
   });
 
   it("keeps the old container serving when the new one crashes", async () => {
@@ -277,23 +406,6 @@ describe("domains", () => {
     const list = (await call("GET", `/api/applications/${app.id}/domains`)).json();
     expect(list.domains).toHaveLength(1);
     expect((await call("DELETE", `/api/domains/${added.json().domain.id}`)).statusCode).toBe(204);
-  });
-
-  it("builds Traefik labels with HTTPS for every domain", () => {
-    const labels = traefikLabels({
-      appId: "11111111-2222-4333-8444-555555555555",
-      deploymentId: "x",
-      image: "i",
-      port: 8080,
-      env: {},
-      domains: ["a.example.com", "b.example.com"],
-      network: "nocapcloud",
-    });
-    expect(labels["traefik.http.routers.nocap-11111111.rule"]).toBe(
-      "Host(`a.example.com`) || Host(`b.example.com`)",
-    );
-    expect(labels["traefik.http.routers.nocap-11111111.tls.certresolver"]).toBe("letsencrypt");
-    expect(labels["traefik.http.services.nocap-11111111.loadbalancer.server.port"]).toBe("8080");
   });
 });
 

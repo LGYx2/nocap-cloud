@@ -14,12 +14,14 @@ import {
   databaseInputSchema,
   databaseLinkSchema,
   domainInputSchema,
+  domainUpdateSchema,
   envVarsSchema,
   passwordChangeSchema,
   type ActivityEntry,
   type ApiError,
   type Application,
   type AppStatus,
+  type AppVar,
   type DatabaseEngine,
   type Deployment,
   type Domain,
@@ -31,16 +33,28 @@ import {
   type MetricPoint,
   type MonitoredService,
   type MonitorRange,
+  type ServiceLogs,
   type Overview,
   type Project,
   type PublicUser,
   type SecurityOverview,
   type SessionInfo,
+  type SharedVar,
 } from "@nocap/shared";
 import { DATABASE_ENGINES, stackFromImage, type StackId } from "@nocap/shared/catalog";
-import { PROJECT_DESCRIPTION_MAX, PROJECT_NAME_MAX } from "@nocap/shared/constants";
+import { logLevel } from "@nocap/shared/log-level";
+import { trafficReport } from "./demo-traffic";
+import { type DemoWatch, incidentReport, seedWatch, watchRoutes } from "./demo-monitoring";
+import {
+  LOG_RANGES,
+  type LogRange,
+  PROJECT_DESCRIPTION_MAX,
+  PROJECT_NAME_MAX,
+  canGoBack,
+  isPublicVariable,
+} from "@nocap/shared/constants";
 
-const STORAGE_KEY = "nocap-demo-v7";
+const STORAGE_KEY = "nocap-demo-v12";
 
 const DEMO_GITHUB: GitProvider = {
   id: "9a000000-0000-4000-8000-000000000001",
@@ -76,7 +90,7 @@ export const DEMO_USER: PublicUser = {
   email: "demo@nocap.cloud",
 };
 
-type DemoProject = Omit<Project, "applicationCount" | "databaseCount">;
+type DemoProject = Omit<Project, "applicationCount" | "databaseCount" | "waitingDomains">;
 type DemoDatabase = Omit<ManagedDatabase, "projectName" | "links" | "host" | "port"> & {
   password: string;
 };
@@ -97,6 +111,13 @@ type DemoDeployment = Omit<Deployment, "applicationName" | "projectId"> & {
   outcome: "running" | "failed";
 };
 
+interface DemoVar {
+  key: string;
+  value: string;
+  build?: boolean;
+  run?: boolean;
+}
+
 export interface DemoState {
   signedIn: boolean;
   projects: DemoProject[];
@@ -105,10 +126,11 @@ export interface DemoState {
   databases: DemoDatabase[];
   links: DemoLink[];
   incidents: Incident[];
-  /** Host of the alert webhook, when one is set. */
-  alertHost: string | null;
+  watch: DemoWatch;
   domains: Domain[];
-  env: Record<string, Array<{ key: string; value: string }>>;
+  env: Record<string, DemoVar[]>;
+  /** Shared variables of each project. */
+  sharedVars: Record<string, DemoVar[]>;
   providers: GitProvider[];
   panelUrl: string | null;
   security: Omit<SecurityOverview, "sessions" | "passkeysAvailable"> & { allowed: string[] };
@@ -181,6 +203,7 @@ export function seedState(now = Date.now()): DemoState {
     dockerfilePath: "Dockerfile",
     image: source === "image" ? where : null,
     port,
+    healthPath: name === "API server" ? "/health" : "/",
     releaseCommand: null,
     memoryMb: null,
     cpus: null,
@@ -270,8 +293,24 @@ export function seedState(now = Date.now()): DemoState {
     applicationId,
     hostname,
     https: true,
+    redirectTo: null,
+    checkedAt: hoursAgo(0.5, now),
+    pointsHere: true,
+    pointsTo: null,
+    ipv6: null,
+    hasCertificate: true,
     createdAt: hoursAgo(20 - i, now),
   }));
+  // Two that are still on their way: one leaves another host, one has no record yet.
+  const onTheWay = domains.slice(0, 2).map((live, i): Domain => ({
+    ...live,
+    id: `f2000000-0000-4000-8000-00000000001${i}`,
+    hostname: i === 0 ? "gateway.meridian.dev" : "staff.meridian.dev",
+    ...{ pointsHere: false, hasCertificate: false, pointsTo: i === 0 ? "198.51.100.7" : null },
+    checkedAt: hoursAgo(0.03, now),
+    createdAt: hoursAgo(1, now),
+  }));
+  domains.push(...onTheWay);
 
   const deployments: DemoDeployment[] = [];
   let n = 1;
@@ -335,6 +374,7 @@ export function seedState(now = Date.now()): DemoState {
       id: "1c000000-0000-4000-8000-000000000002",
       kind: "deploy_failed",
       targetId: admin,
+      projectId: P.meridian,
       title: "Deployment of Admin console failed",
       detail: "build failed (exit code 1). See the log for details.",
       startedAt: hoursAgo(0.4, now),
@@ -344,6 +384,7 @@ export function seedState(now = Date.now()): DemoState {
       id: "1c000000-0000-4000-8000-000000000001",
       kind: "app_down",
       targetId: ingest,
+      projectId: P.harbor,
       title: "Ingest is not answering",
       detail: "No answer on port 4000.",
       startedAt: hoursAgo(5.1, now),
@@ -439,7 +480,7 @@ export function seedState(now = Date.now()): DemoState {
     databases,
     links,
     incidents,
-    alertHost: null,
+    watch: seedWatch(apps, now),
     domains,
     providers: [DEMO_GITHUB],
     panelUrl: "https://panel.meridian.dev",
@@ -448,13 +489,44 @@ export function seedState(now = Date.now()): DemoState {
         { key: "JWT_SECRET", value: "demo-only-not-a-real-secret" },
         { key: "LOG_LEVEL", value: "info" },
       ],
+      [admin]: [
+        { key: "NPM_TOKEN", value: "demo-only-not-a-real-token", build: true, run: false },
+        { key: "VITE_SUPPORT_URL", value: "https://help.meridian.dev" },
+      ],
       [ingest]: [{ key: "KAFKA_BROKERS", value: "kafka:9092" }],
+    },
+    sharedVars: {
+      [P.meridian]: [
+        { key: "API_URL", value: "https://api.meridian.dev" },
+        { key: "LOG_LEVEL", value: "warn" },
+        { key: "SUPPORT_EMAIL", value: "help@meridian.dev" },
+      ],
     },
     ...demoSecurity(now),
     confirmedAt: 0,
     confirmationUnused: false,
   };
 }
+
+/** The new list of variables. One without a value keeps the value it had. */
+function keepValues(
+  vars: Array<Omit<DemoVar, "value"> & { value?: string | null }>,
+  saved: DemoVar[] = [],
+): DemoVar[] {
+  const old = new Map(saved.map((v) => [v.key, v.value]));
+  return vars
+    .map((v) => ({ ...v, value: v.value ?? old.get(v.key) ?? "" }))
+    .sort((a, b) => a.key.localeCompare(b.key));
+}
+
+/** The variables of an app without their values, like the server lists them. */
+const namesOf = (vars: DemoVar[] = []): AppVar[] =>
+  vars.map((v) => ({
+    key: v.key,
+    value: null,
+    build: v.build ?? isPublicVariable(v.key),
+    run: v.run ?? true,
+  }));
 
 export function loadState(): DemoState {
   try {
@@ -555,6 +627,7 @@ function script(
   domains: string[],
   envCount: number,
   linked: string[],
+  shared: string[],
 ): Script {
   const lines: Array<[number, string]> = [[0, `Deployment ${d.id.slice(0, 8)} of ${app.name}`]];
   let t = 300;
@@ -562,7 +635,11 @@ function script(
     t += gap;
     lines.push([t, text]);
   };
-  if (app.source === "image") {
+  if (d.trigger === "go_back") {
+    add(0, "");
+    add(0, `==> Going back to ${d.commitSha?.slice(0, 7) ?? d.imageTag}`);
+    add(200, "The image is still here, so nothing is built.");
+  } else if (app.source === "image") {
     add(0, "");
     add(0, `==> Pulling ${app.image}`);
     add(
@@ -607,8 +684,11 @@ function script(
     add(400, "#9 exporting to image");
     add(500, `#9 naming to docker.io/nocap/${app.id.slice(0, 8)}:${d.id.slice(0, 8)} done`);
   }
+  if (shared.length) add(200, `Shared variables: ${shared.join(", ")}`);
   if (linked.length) add(200, `Linked databases: ${linked.join(", ")}`);
-  if (app.releaseCommand) {
+  if (app.releaseCommand && d.trigger === "go_back") {
+    add(200, "The release command is not run. The database stays as it is.");
+  } else if (app.releaseCommand) {
     add(300, "");
     add(0, `==> Running the release command: ${app.releaseCommand}`);
     if (app.releaseCommand.includes("prisma")) {
@@ -644,7 +724,11 @@ function scriptFor(state: DemoState, d: DemoDeployment): Script {
   const linked = (state.links ?? [])
     .filter((l) => l.applicationId === app.id)
     .map((l) => l.variable);
-  return script(app, d, hosts, (state.env[app.id]?.length ?? 0) + linked.length, linked);
+  const own = (state.env[app.id] ?? []).map((v) => v.key);
+  const shared = (state.sharedVars[app.projectId] ?? [])
+    .map((v) => v.key)
+    .filter((key) => !own.includes(key) && !linked.includes(key));
+  return script(app, d, hosts, own.length + linked.length + shared.length, linked, shared);
 }
 
 /** Moves every playing deployment forward to `now`. */
@@ -742,6 +826,11 @@ function toProject(state: DemoState, project: DemoProject): Project {
     ...project,
     applicationCount: state.apps.filter((a) => a.projectId === project.id).length,
     databaseCount: state.databases.filter((d) => d.projectId === project.id).length,
+    waitingDomains: state.domains.filter(
+      (d) =>
+        !d.pointsHere &&
+        state.apps.some((a) => a.id === d.applicationId && a.projectId === project.id),
+    ).length,
   };
 }
 
@@ -902,13 +991,80 @@ function containerLogs(app: DemoApp, now: number): string {
     `${new Date(now - 3600_000).toISOString()} Listening on 0.0.0.0:${app.port}`,
     `${new Date(now - 3599_000).toISOString()} Connected to the database`,
   ];
+  // Each app has its own rhythm, so their lines mix when you read them together.
+  const own = [...app.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 40;
   for (let i = 40; i >= 0; i -= 1) {
-    const at = now - i * 47_000;
-    const path = paths[(i * 7) % paths.length];
-    const ms = 3 + ((i * 13) % 40);
-    lines.push(`${new Date(at).toISOString()} GET ${path} ${i % 17 === 0 ? 404 : 200} ${ms}ms`);
+    const at = new Date(now - i * 47_000 - ((own * 7) % 45) * 1000).toISOString();
+    const k = i + own;
+    const ms = 3 + ((k * 13) % 40);
+    if (k % 23 === 9) {
+      lines.push(`${at} WARN slow query on orders, 812ms`);
+    } else if (k % 29 === 4) {
+      lines.push(`${at} ERROR payment service did not answer in 5s`);
+      lines.push(`${at} POST /api/v1/orders 502 5012ms`);
+    } else if (k % 6 === 1) {
+      lines.push(`${at} POST /api/v1/orders 201 ${ms}ms`);
+    } else {
+      const path = paths[(k * 7) % paths.length];
+      lines.push(`${at} GET ${path} ${k % 17 === 0 ? 404 : 200} ${ms}ms`);
+    }
   }
   return lines.join("\n");
+}
+
+const LOG_RANGE_MS: Record<LogRange, number> = {
+  "15m": 900_000,
+  "1h": 3_600_000,
+  "24h": 86_400_000,
+  "7d": 7 * 86_400_000,
+};
+
+function serviceLogs(state: DemoState, query: URLSearchParams, now: number): ServiceLogs {
+  const range = LOG_RANGES.find((r) => r === query.get("range")) ?? "15m";
+  const project = query.get("project");
+  const inProject = (s: { projectId: string }) => !project || s.projectId === project;
+  const since = new Date(now - LOG_RANGE_MS[range]).toISOString();
+  const sources = [
+    ...newest(state.apps)
+      .filter(inProject)
+      .map((a) => ({
+        of: { id: a.id, kind: "app" as const, name: a.name, projectId: a.projectId },
+        text: a.status === "running" ? containerLogs(a, now) : "",
+      })),
+    ...newest(state.databases)
+      .filter(inProject)
+      .map((d) => ({
+        of: { id: d.id, kind: "database" as const, name: d.name, projectId: d.projectId },
+        text: d.status === "running" ? databaseLogs(d, now) : "",
+      })),
+  ];
+  const only = query.get("service");
+  const level = query.get("level");
+  const needle = query.get("search")?.toLowerCase() ?? "";
+  return {
+    range,
+    services: sources.map((s) => s.of),
+    lines: sources
+      .filter((s) => !only || s.of.id === only)
+      .flatMap((s) =>
+        s.text
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => {
+            const space = line.indexOf(" ");
+            return { at: line.slice(0, space), service: s.of.id, text: line.slice(space + 1) };
+          }),
+      )
+      .filter(
+        (line) =>
+          line.at >= since &&
+          line.text.toLowerCase().includes(needle) &&
+          (!level || logLevel(line.text) === level),
+      )
+      .sort((a, b) => a.at.localeCompare(b.at)),
+    cut: false,
+    unread: [],
+  };
 }
 
 // ---------------------------------------------------------------- monitoring
@@ -1058,12 +1214,16 @@ const ID = "/[^/]+$";
 const CONFIRM_ONCE = [
   new RegExp(`^DELETE /api/(projects|applications|databases|git-providers|security/passkeys)${ID}`),
   /^PATCH \/api\/settings$/,
-  /^PUT \/api\/(monitoring\/alerts|security\/(password|access))$/,
+  /^POST \/api\/monitoring\/channels$/,
+  new RegExp(`^DELETE /api/monitoring/channels${ID}`),
+  /^PUT \/api\/security\/(password|access)$/,
   /^(POST|DELETE) \/api\/security\/totp$/,
   /^POST \/api\/security\/(passkeys\/options|recovery-codes)$/,
 ];
 const CONFIRM_RECENT = [
   /^(GET|POST) \/api\/applications\/[^/]+\/deploy-token$/,
+  /^POST \/api\/projects\/[^/]+\/variables\/reveal$/,
+  /^PUT \/api\/projects\/[^/]+\/variables$/,
   /^POST \/api\/applications\/[^/]+\/env\/reveal$/,
   /^PUT \/api\/applications\/[^/]+\/env$/,
   /^GET \/api\/databases\/[^/]+\/connection$/,
@@ -1265,6 +1425,30 @@ export function handle(
       },
     });
   }
+
+  // ---- shared variables
+  const ofProject = /^\/api\/projects\/([^/]+)\/variables(\/reveal)?$/.exec(path);
+  if (ofProject) {
+    const id = ofProject[1] ?? "";
+    if (!state.projects.some((p) => p.id === id)) return fail(404, "Project not found");
+    if (ofProject[2]) return ok({ vars: state.sharedVars[id] ?? [] });
+    if (method === "PUT") {
+      const input = parse(envVarsSchema, body);
+      if (isResponse(input)) return input;
+      state.sharedVars[id] = keepValues(input.vars, state.sharedVars[id]);
+    }
+    const apps = state.apps.filter((a) => a.projectId === id);
+    const sets = (app: string, key: string) =>
+      (state.env[app] ?? []).some((v) => v.key === key) ||
+      linkedVariables(state, app).some((l) => l.variable === key);
+    const vars: SharedVar[] = (state.sharedVars[id] ?? []).map(({ key }) => ({
+      key,
+      value: null,
+      usedBy: apps.filter((a) => !sets(a.id, key)).map((a) => a.name),
+    }));
+    return ok({ vars });
+  }
+
   if (route === "GET /api/git-providers") return ok({ providers: state.providers });
   if (route === "POST /api/git-providers/github/manifest") {
     // The real panel goes to GitHub here. The demo adds a sample account instead.
@@ -1337,6 +1521,7 @@ export function handle(
   }
 
   // ---- monitoring
+  if (route === "GET /api/monitoring/logs") return ok(serviceLogs(state, query, now));
   if (route === "GET /api/monitoring") {
     const range = readRange(query.get("range"));
     return ok({
@@ -1378,22 +1563,21 @@ export function handle(
       responseMs: service.responseMs,
     });
   }
-  if (route === "GET /api/monitoring/alerts")
-    return ok({ alerts: { webhookHost: state.alertHost } });
-  if (route === "PUT /api/monitoring/alerts") {
-    const value = String(body?.webhookUrl ?? "").trim();
-    if (value && !/^https:\/\/[a-z0-9.-]+(:\d+)?\/\S*$/i.test(value)) {
-      return fail(400, "Check the highlighted fields", {
-        webhookUrl: "Use an https:// webhook address",
-      });
+  const ir = /^\/api\/monitoring\/incidents\/([^/]+)(\/note)?$/.exec(path);
+  if (ir) {
+    const incident = state.incidents.find((i) => i.id === ir[1]);
+    if (!incident) return fail(404, "Incident not found");
+    if (ir[2]) {
+      const note = String(body?.note ?? "").trim() || null;
+      state.watch.notes[incident.id] = note;
+      return ok({ note });
     }
-    state.alertHost = value ? new URL(value).host : null;
-    return ok({ alerts: { webhookHost: state.alertHost } });
+    const logs = serviceLogs(state, new URLSearchParams({ range: "24h" }), now).lines;
+    return ok(incidentReport(state, incident, logs));
   }
-  if (route === "POST /api/monitoring/alerts/test") {
-    // The demo never calls out: it only pretends the message went through.
-    return state.alertHost ? ok({ sent: true }) : fail(409, "Save a webhook address first.");
-  }
+  if (route === "GET /api/monitoring/traffic") return ok(trafficReport(state, query, now));
+  const watched = watchRoutes(state, route, query, body, now, newId);
+  if (watched) return watched as ReturnType<typeof ok>;
 
   // ---- databases
   if (route === "GET /api/databases") {
@@ -1547,6 +1731,7 @@ export function handle(
           dockerfilePath: input.source === "git" ? input.dockerfilePath : "Dockerfile",
           image: input.source === "image" ? input.image : null,
           port: input.port,
+          healthPath: "/",
           releaseCommand: null,
           memoryMb: null,
           cpus: null,
@@ -1679,25 +1864,28 @@ export function handle(
     if (sub === "domains" && method === "POST") {
       const input = parse(domainInputSchema, body);
       if (isResponse(input)) return input;
-      if (state.domains.some((d) => d.hostname === input.hostname)) {
+      const names = [input.hostname];
+      if (input.www && !input.hostname.startsWith("www.")) names.push(`www.${input.hostname}`);
+      if (state.domains.some((d) => names.includes(d.hostname))) {
         return fail(400, "Check the highlighted fields", {
           hostname: "This domain is already used by an app",
         });
       }
-      const domain: Domain = {
-        id: newId(),
-        applicationId: app.id,
-        hostname: input.hostname,
-        https: true,
-        createdAt: new Date(now).toISOString(),
-      };
-      state.domains.push(domain);
-      return ok({ domain }, 201);
+      const at = new Date(now).toISOString();
+      const added = names.map((hostname, i): Domain => ({
+        ...{ id: newId(), applicationId: app.id, hostname, https: true },
+        redirectTo: i > 0 ? input.hostname : null,
+        ...{ checkedAt: at, pointsHere: false, pointsTo: null, ipv6: null, hasCertificate: false },
+        createdAt: at,
+      }));
+      state.domains.push(...added);
+      return ok({ domain: added[0] }, 201);
     }
 
     if (sub === "env" && method === "GET") {
-      const vars = (state.env[app.id] ?? []).map((v) => ({ key: v.key, value: null }));
-      return ok({ vars, linked: linkedVariables(state, app.id) });
+      const vars = namesOf(state.env[app.id]);
+      const shared = (state.sharedVars[app.projectId] ?? []).map((v) => v.key);
+      return ok({ vars, linked: linkedVariables(state, app.id), shared });
     }
     if (sub === "env/reveal" && method === "POST") return ok({ vars: state.env[app.id] ?? [] });
     if (sub === "env" && method === "PUT") {
@@ -1711,21 +1899,39 @@ export function handle(
           `${clash.key} comes from a linked database. Unlink it first or use another name.`,
         );
       }
-      const saved = new Map((state.env[app.id] ?? []).map((v) => [v.key, v.value]));
-      const vars = input.vars.map((v) => ({
-        key: v.key,
-        value: v.value ?? saved.get(v.key) ?? "",
-      }));
-      state.env[app.id] = vars.sort((a, b) => a.key.localeCompare(b.key));
-      return ok({ vars: vars.map((v) => ({ key: v.key, value: null })) });
+      const vars = keepValues(input.vars, state.env[app.id]);
+      const nowhere = namesOf(vars).find((v) => !v.build && !v.run);
+      if (nowhere) return fail(400, `Choose Build, Running app or both for ${nowhere.key}.`);
+      state.env[app.id] = vars;
+      return ok({ vars: namesOf(vars) });
     }
   }
 
-  m = /^\/api\/domains\/([^/]+)$/.exec(path);
-  if (m && method === "DELETE") {
-    const before = state.domains.length;
-    state.domains = state.domains.filter((d) => d.id !== m?.[1]);
-    return state.domains.length < before ? ok(undefined, 204) : fail(404, "Domain not found");
+  m = /^\/api\/domains\/([^/]+)(\/check)?$/.exec(path);
+  if (m) {
+    const domain = state.domains.find((d) => d.id === m?.[1]);
+    if (!domain) return fail(404, "Domain not found");
+    if (m[2]) {
+      // In the demo the record is always right by the time someone checks.
+      Object.assign(domain, {
+        ...{ pointsHere: true, pointsTo: null, hasCertificate: true },
+        checkedAt: new Date(now).toISOString(),
+      });
+      return ok({ domain });
+    }
+    if (method === "PATCH") {
+      const input = parse(domainUpdateSchema, body);
+      if (isResponse(input)) return input;
+      domain.redirectTo = input.redirectTo;
+      return ok({ domain });
+    }
+    if (method === "DELETE") {
+      state.domains = state.domains.filter((d) => d !== domain);
+      for (const other of state.domains) {
+        if (other.redirectTo === domain.hostname) other.redirectTo = null;
+      }
+      return ok(undefined, 204);
+    }
   }
 
   // ---- deployments
@@ -1736,6 +1942,38 @@ export function handle(
         .slice(0, limit)
         .map((d) => toDeployment(state, d)),
     });
+  }
+  m = /^\/api\/deployments\/([^/]+)\/go-back$/.exec(path);
+  if (m && method === "POST") {
+    const version = state.deployments.find((d) => d.id === m?.[1]);
+    if (!version) return fail(404, "Deployment not found");
+    const own = state.deployments.filter((d) => d.applicationId === version.applicationId);
+    if (own.some((d) => d.status === "queued" || d.status === "building")) {
+      return fail(409, "A deployment of this app is already in progress.");
+    }
+    if (
+      !canGoBack(
+        version,
+        own.find((d) => d.status === "running"),
+      )
+    ) {
+      return fail(409, "Only a version that was live before can be used again.");
+    }
+    const deployment: DemoDeployment = {
+      ...version,
+      id: newId(),
+      status: "queued",
+      outcome: "running",
+      trigger: "go_back",
+      error: null,
+      startedAt: new Date(now + 800).toISOString(),
+      finishedAt: null,
+      createdAt: new Date(now).toISOString(),
+    };
+    state.deployments.push(deployment);
+    const target = state.apps.find((a) => a.id === version.applicationId);
+    if (target) target.status = "building";
+    return ok({ deployment: toDeployment(state, deployment) }, 202);
   }
   m = /^\/api\/deployments\/([^/]+)(\/logs)?$/.exec(path);
   if (m && method === "GET") {

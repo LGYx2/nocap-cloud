@@ -10,7 +10,11 @@ import { buildApp } from "../src/app";
 import { loadConfig } from "../src/config";
 import { DatabaseService } from "../src/databases";
 import { Deployer } from "../src/deployer";
+import type { Lookup } from "../src/dns";
+import { DomainService } from "../src/domains";
 import { GitService } from "../src/git";
+import { Certificates } from "../src/certificates";
+import { LogStore } from "../src/log-store";
 import { Monitor, type CheckResult } from "../src/monitor";
 import { fakeGitHosts } from "./fake-git";
 import { FakeRuntime } from "./fake-runtime";
@@ -18,14 +22,20 @@ import { FakeRuntime } from "./fake-runtime";
 export interface TestContext {
   app: FastifyInstance;
   db: Database;
+  dataDir: string;
   runtime: FakeRuntime;
   deployer: Deployer;
   databases: DatabaseService;
   monitor: Monitor;
+  domains: DomainService;
+  /** What DNS says about a domain. Without an entry it points to 203.0.113.10. */
+  dns: Map<string, Lookup | null>;
   /** Add a part of an app's address (its short id) to make its uptime checks fail. */
   down: Set<string>;
   /** Messages the monitor sent to the alert webhook. */
   alerts: Array<Record<string, unknown>>;
+  /** The address each alert went to. */
+  sentTo: string[];
   /** Share of server memory and disk in use, as the monitor sees it. */
   server: { memory: number; disk: number };
   gitCalls: ReturnType<typeof fakeGitHosts>["calls"];
@@ -46,29 +56,53 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
     NOCAP_VERSION: "test",
     NOCAP_SECRET: "test-secret-that-is-at-least-32-characters",
     DATA_DIR: dataDir,
+    ROUTES_DIR: join(dataDir, "routes"),
     ...env,
   });
   const runtime = new FakeRuntime();
   const hosts = fakeGitHosts();
   const git = new GitService(db, config, hosts.fetch);
   const quiet = { info: () => {}, error: () => {} };
-  const databases = new DatabaseService({ db, config, runtime, log: quiet });
-  const deployer = new Deployer({ db, config, runtime, git, databases, log: quiet, settleMs: 0 });
+  const logs = new LogStore(runtime, config);
+  const databases = new DatabaseService({ db, config, runtime, logs, log: quiet });
   // Apps answer unless a test says otherwise; alerts are collected instead of sent.
   const down = new Set<string>();
   const alerts: Array<Record<string, unknown>> = [];
+  const sentTo: string[] = [];
+  const certificates = new Certificates(async (hostname) =>
+    hostname.startsWith("new.")
+      ? { validTo: null, error: "No valid certificate yet" }
+      : { validTo: new Date(Date.now() + 41.5 * 86_400_000), error: null },
+  );
+  const dns: TestContext["dns"] = new Map();
+  const domains = new DomainService({
+    ...{ db, config, certificates, log: quiet },
+    dns: async (hostname) => {
+      const known = dns.get(hostname);
+      return known === undefined ? { v4: ["203.0.113.10"], v6: [] } : known;
+    },
+  });
+  const deployer = new Deployer({
+    ...{ db, config, runtime, git, databases, logs, domains },
+    log: quiet,
+    settleMs: 0,
+    moveMs: 0,
+  });
   const server = { memory: 0.4, disk: 0.3 };
   const monitor = new Monitor({
     db,
     config,
     runtime,
+    logs,
     log: quiet,
     check: async (url): Promise<CheckResult> =>
       [...down].some((part) => url.includes(part))
         ? { ok: false, status: null, ms: null }
         : { ok: true, status: 200, ms: 12 },
-    send: async (_url, body) => {
+    send: async (url, body) => {
+      if (url.includes("broken")) throw new Error(`Cannot reach ${url}`);
       alerts.push(body);
+      sentTo.push(url);
     },
     stats: async () => ({
       hostname: "test",
@@ -80,18 +114,33 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
       uptime: 1000,
     }),
   });
-  const app = await buildApp({ db, config, runtime, deployer, git, databases, monitor });
+  const app = await buildApp({
+    db,
+    config,
+    runtime,
+    deployer,
+    git,
+    databases,
+    monitor,
+    logs,
+    certificates,
+    domains,
+  });
   await app.ready();
 
   return {
     app,
     db,
+    dataDir,
     runtime,
     deployer,
     databases,
     monitor,
+    domains,
+    dns,
     down,
     alerts,
+    sentTo,
     server,
     gitCalls: hosts.calls,
     close: async () => {

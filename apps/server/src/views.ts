@@ -113,6 +113,7 @@ export async function loadApplications(
       dockerfilePath: row.dockerfilePath,
       image: row.image,
       port: row.port ?? 3000,
+      healthPath: row.healthPath,
       releaseCommand: row.releaseCommand,
       memoryMb: row.memoryMb,
       cpus: row.cpus,

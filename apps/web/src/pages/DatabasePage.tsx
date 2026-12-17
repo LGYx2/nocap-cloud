@@ -4,8 +4,9 @@ import type { DatabaseAction, ManagedDatabase } from "@nocap/shared";
 import { DATABASE_ENGINES } from "@nocap/shared/catalog";
 import { type FormEvent, useState } from "react";
 import { api, ApiRequestError } from "../api";
+import { BrandIcon } from "../components/brand";
 import { CodeValue } from "../components/code";
-import { EngineMark, engineLabel, versionLabel } from "../components/database";
+import { engineLabel, versionLabel } from "../components/database";
 import { Dialog } from "../components/dialog";
 import {
   BoxIcon,
@@ -18,7 +19,7 @@ import {
 } from "../components/icons";
 import { MetricsPanel } from "../components/metrics";
 import { CopyButton, Panel } from "../components/panel";
-import { StatusBadge } from "../components/status";
+import { StatusText } from "../components/status";
 import { Terminal } from "../components/terminal";
 import { Alert, Button, cn, Field } from "../components/ui";
 import { timeAgo } from "../lib/format";
@@ -30,7 +31,8 @@ import {
   queryClient,
   refreshDatabases,
 } from "../queries";
-import { PageHeader } from "./AppShell";
+import { projectLink } from "../components/project-switcher";
+import { Page } from "./AppShell";
 
 export function DatabasePage() {
   const { databaseId } = useParams({ from: "/app/databases/$databaseId" });
@@ -45,136 +47,123 @@ export function DatabasePage() {
   });
 
   const crumbs = [
-    { label: "Databases", to: "/databases" },
-    ...(db ? [{ label: db.projectName, to: `/projects/${db.projectId}` }] : []),
+    { label: "Databases", link: db ? projectLink(db.projectId, "databases") : undefined },
     { label: db?.name ?? "Database" },
   ];
 
   if (error) {
     return (
-      <>
-        <PageHeader crumbs={crumbs} />
-        <main className="mx-auto max-w-6xl px-4 py-8 md:px-8">
-          <Alert>{error.message}</Alert>
-        </main>
-      </>
+      <Page crumbs={crumbs} title="Database">
+        <Alert>{error.message}</Alert>
+      </Page>
     );
   }
 
   const starting = db?.status === "starting";
 
   return (
-    <>
-      <PageHeader
-        crumbs={crumbs}
-        actions={
-          db ? (
-            db.status === "running" ? (
-              <>
-                <Button
-                  variant="outline"
-                  onClick={() => action.mutate("restart")}
-                  disabled={action.isPending}
-                >
-                  <RefreshIcon />
-                  <span className="hidden sm:inline">Restart</span>
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => action.mutate("stop")}
-                  disabled={action.isPending}
-                >
-                  <StopIcon />
-                  <span className="hidden sm:inline">Stop</span>
-                </Button>
-              </>
-            ) : (
-              <Button
-                onClick={() => action.mutate("start")}
-                disabled={action.isPending || starting}
-              >
-                <PlayIcon />
-                {starting ? "Starting" : db.status === "failed" ? "Try again" : "Start"}
-              </Button>
-            )
-          ) : null
-        }
-      />
-
-      <main className="mx-auto max-w-6xl px-4 py-6 md:px-8 md:py-8">
-        {isPending || !db ? (
-          <div className="h-32 animate-pulse rounded-xl bg-muted/50" aria-busy="true" />
-        ) : (
-          <>
-            {action.error ? (
-              <div className="mb-4">
-                <Alert>{action.error.message}</Alert>
-              </div>
-            ) : null}
-
-            <div className="flex flex-wrap items-start gap-4">
-              <EngineMark engine={db.engine} className="size-12 rounded-xl text-sm" />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-3">
-                  <h1 className="truncate text-2xl font-semibold tracking-tight">{db.name}</h1>
-                  <StatusBadge status={db.status} />
-                </div>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {engineLabel(db.engine)} {versionLabel(db.version)} · in{" "}
-                  <Link
-                    to="/projects/$projectId"
-                    params={{ projectId: db.projectId }}
-                    className="font-medium text-foreground hover:underline"
-                  >
-                    {db.projectName}
-                  </Link>{" "}
-                  · created {timeAgo(db.createdAt)}
-                </p>
-              </div>
-            </div>
-
-            {db.status === "failed" && db.error ? (
-              <div className="mt-6">
-                <Alert>{db.error}</Alert>
-              </div>
-            ) : null}
-            {starting ? (
-              <p className="mt-6 rounded-xl border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-                Downloading the image and starting the database. The first time this takes about a
-                minute.
+    <Page
+      crumbs={crumbs}
+      heading={
+        db ? (
+          <div className="flex min-w-0 flex-[1_1_20rem] items-center gap-3">
+            <BrandIcon name={db.engine} className="size-8" />
+            <div className="min-w-0">
+              <h1 className="truncate text-2xl font-semibold tracking-tight">{db.name}</h1>
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[13px] text-muted-foreground">
+                <StatusText status={db.status} className="text-foreground" />
+                <span>
+                  {engineLabel(db.engine)} {versionLabel(db.version)}
+                </span>
+                <span>Created {timeAgo(db.createdAt)}</span>
               </p>
-            ) : null}
-
-            <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
-              <div className="min-w-0 space-y-6 lg:col-span-2">
-                <ConnectionPanel db={db} />
-                <LinksPanel db={db} />
-                <Panel title="Metrics">
-                  <MetricsPanel targetId={db.id} uptime={false} />
-                </Panel>
-                <LogsPanel db={db} />
-              </div>
-              <div className="min-w-0 space-y-6">
-                <Panel title="Good to know">
-                  <ul className="space-y-3 text-sm text-muted-foreground">
-                    <li>
-                      Only containers on this server can reach it. It has no public port, so it
-                      cannot be scanned from the internet.
-                    </li>
-                    <li>
-                      Data lives in a Docker volume, so it survives restarts, redeploys and updates
-                      of Nocap.
-                    </li>
-                    <li>Linked apps get the connection URL on their next deploy.</li>
-                  </ul>
-                </Panel>
-                <DeletePanel db={db} />
-              </div>
             </div>
-          </>
-        )}
-      </main>
-    </>
+          </div>
+        ) : (
+          <div className="h-14" />
+        )
+      }
+      actions={
+        db ? (
+          db.status === "running" ? (
+            <>
+              <Button
+                variant="outline"
+                onClick={() => action.mutate("restart")}
+                disabled={action.isPending}
+              >
+                <RefreshIcon />
+                Restart
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => action.mutate("stop")}
+                disabled={action.isPending}
+              >
+                <StopIcon />
+                Stop
+              </Button>
+            </>
+          ) : (
+            <Button onClick={() => action.mutate("start")} disabled={action.isPending || starting}>
+              <PlayIcon />
+              {starting ? "Starting" : db.status === "failed" ? "Try again" : "Start"}
+            </Button>
+          )
+        ) : null
+      }
+    >
+      {isPending || !db ? (
+        <div className="h-32 animate-pulse rounded-2xl bg-muted/50" aria-busy="true" />
+      ) : (
+        <>
+          {action.error ? (
+            <div className="mb-4">
+              <Alert>{action.error.message}</Alert>
+            </div>
+          ) : null}
+
+          {db.status === "failed" && db.error ? (
+            <div className="mb-5">
+              <Alert>{db.error}</Alert>
+            </div>
+          ) : null}
+          {starting ? (
+            <p className="mb-5 rounded-xl border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+              Downloading the image and starting the database. The first time this takes about a
+              minute.
+            </p>
+          ) : null}
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <div className="min-w-0 space-y-5 lg:col-span-2">
+              <ConnectionPanel db={db} />
+              <LinksPanel db={db} />
+              <Panel title="Metrics">
+                <MetricsPanel targetId={db.id} uptime={false} />
+              </Panel>
+              <LogsPanel db={db} />
+            </div>
+            <div className="min-w-0 space-y-5">
+              <Panel title="Good to know">
+                <ul className="space-y-3 text-sm text-muted-foreground">
+                  <li>
+                    Only containers on this server can reach it. It has no public port, so it cannot
+                    be scanned from the internet.
+                  </li>
+                  <li>
+                    Data lives in a Docker volume, so it survives restarts, redeploys and updates of
+                    Nocap.
+                  </li>
+                  <li>Linked apps get the connection URL on their next deploy.</li>
+                </ul>
+              </Panel>
+              <DeletePanel db={db} />
+            </div>
+          </div>
+        </>
+      )}
+    </Page>
   );
 }
 
@@ -334,7 +323,7 @@ function LinksPanel({ db }: { db: ManagedDatabase }) {
               id="link-app"
               value={target}
               onChange={(e) => setAppId(e.target.value)}
-              className="h-9 rounded-lg border border-input bg-field px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="h-9 rounded-lg border border-input bg-field px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               {apps.map((a) => (
                 <option key={a.id} value={a.id}>

@@ -19,11 +19,40 @@ const page = {
   dashboard: lazyRouteComponent(() => import("./pages/DashboardPage"), "DashboardPage"),
   projects: lazyRouteComponent(() => import("./pages/ProjectsPage"), "ProjectsPage"),
   project: lazyRouteComponent(() => import("./pages/ProjectPage"), "ProjectPage"),
+  projectDomains: lazyRouteComponent(
+    () => import("./pages/ProjectDomainsPage"),
+    "ProjectDomainsPage",
+  ),
+  projectSettings: lazyRouteComponent(
+    () => import("./pages/ProjectSettingsPage"),
+    "ProjectSettingsPage",
+  ),
+  sharedVariables: lazyRouteComponent(
+    () => import("./pages/SharedVariablesPage"),
+    "SharedVariablesPage",
+  ),
   application: lazyRouteComponent(() => import("./pages/ApplicationPage"), "ApplicationPage"),
   deployments: lazyRouteComponent(() => import("./pages/DeploymentsPage"), "DeploymentsPage"),
   databases: lazyRouteComponent(() => import("./pages/DatabasesPage"), "DatabasesPage"),
   database: lazyRouteComponent(() => import("./pages/DatabasePage"), "DatabasePage"),
   monitoring: lazyRouteComponent(() => import("./pages/MonitoringPage"), "MonitoringPage"),
+  monitoringLogs: lazyRouteComponent(
+    () => import("./pages/MonitoringLogsPage"),
+    "MonitoringLogsPage",
+  ),
+  monitoringTraffic: lazyRouteComponent(
+    () => import("./pages/MonitoringTrafficPage"),
+    "MonitoringTrafficPage",
+  ),
+  monitoringUptime: lazyRouteComponent(
+    () => import("./pages/MonitoringUptimePage"),
+    "MonitoringUptimePage",
+  ),
+  monitoringAlerts: lazyRouteComponent(
+    () => import("./pages/MonitoringAlertsPage"),
+    "MonitoringAlertsPage",
+  ),
+  incident: lazyRouteComponent(() => import("./pages/IncidentPage"), "IncidentPage"),
   git: lazyRouteComponent(() => import("./pages/GitPage"), "GitPage"),
   security: lazyRouteComponent(() => import("./pages/SecurityPage"), "SecurityPage"),
   activity: lazyRouteComponent(() => import("./pages/ActivityPage"), "ActivityPage"),
@@ -132,6 +161,29 @@ const projectRoute = createRoute({
   component: page.project,
 });
 
+const projectDomainsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/projects/$projectId/domains",
+  component: page.projectDomains,
+});
+
+const projectSettingsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/projects/$projectId/settings",
+  component: page.projectSettings,
+});
+
+const sharedVariablesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/projects/$projectId/variables",
+  component: page.sharedVariables,
+});
+
+/** Lists of the whole server that can show one project: ?project=id. */
+const projectFilter = (search: Record<string, unknown>): { project?: string } => ({
+  project: typeof search.project === "string" ? search.project : undefined,
+});
+
 interface AppSearch {
   tab?: AppTab;
   deployment?: string;
@@ -150,15 +202,14 @@ const applicationRoute = createRoute({
 const deploymentsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/deployments",
-  validateSearch: (search: Record<string, unknown>): { project?: string } => ({
-    project: typeof search.project === "string" ? search.project : undefined,
-  }),
+  validateSearch: projectFilter,
   component: page.deployments,
 });
 
 const databasesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/databases",
+  validateSearch: projectFilter,
   component: page.databases,
 });
 
@@ -171,7 +222,45 @@ const databaseRoute = createRoute({
 const monitoringRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/monitoring",
+  validateSearch: projectFilter,
   component: page.monitoring,
+});
+
+const monitoringLogsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/monitoring/logs",
+  validateSearch: projectFilter,
+  component: page.monitoringLogs,
+});
+
+const monitoringTrafficRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/monitoring/traffic",
+  validateSearch: projectFilter,
+  component: page.monitoringTraffic,
+});
+
+const monitoringUptimeRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/monitoring/uptime",
+  validateSearch: projectFilter,
+  component: page.monitoringUptime,
+});
+
+const monitoringAlertsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/monitoring/alerts",
+  validateSearch: (search: Record<string, unknown>): { project?: string; line?: string } => ({
+    ...projectFilter(search),
+    line: typeof search.line === "string" ? search.line.slice(0, 200) : undefined,
+  }),
+  component: page.monitoringAlerts,
+});
+
+const incidentRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/monitoring/incidents/$incidentId",
+  component: page.incident,
 });
 
 const gitRoute = createRoute({
@@ -222,11 +311,19 @@ export const router = createRouter({
       dashboardRoute,
       projectsRoute,
       projectRoute,
+      projectDomainsRoute,
+      projectSettingsRoute,
+      sharedVariablesRoute,
       applicationRoute,
       deploymentsRoute,
       databasesRoute,
       databaseRoute,
       monitoringRoute,
+      monitoringLogsRoute,
+      monitoringTrafficRoute,
+      monitoringUptimeRoute,
+      monitoringAlertsRoute,
+      incidentRoute,
       gitRoute,
       securityRoute,
       activityRoute,

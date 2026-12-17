@@ -1,4 +1,5 @@
 import { QueryClient, queryOptions } from "@tanstack/react-query";
+import type { LogLevel } from "@nocap/shared/log-level";
 import type {
   AccessSettings,
   Application,
@@ -6,12 +7,19 @@ import type {
   DatabaseConnection,
   Deployment,
   Domain,
-  EnvVar,
+  AppVar,
   LinkedVariable,
+  SharedVar,
   ManagedDatabase,
   AlertSettings,
+  CertificateStatus,
+  IncidentReport,
+  TrafficReport,
+  UptimeOverview,
   MonitoringOverview,
+  LogRange,
   MonitorRange,
+  ServiceLogs,
   ServiceSeries,
   GitProvider,
   GitRepo,
@@ -119,12 +127,24 @@ export const domainsQuery = (id: string) =>
     queryKey: ["application", id, "domains"],
     queryFn: async () =>
       (await api<{ domains: Domain[] }>(`/api/applications/${id}/domains`)).domains,
+    // The server looks at a new domain once a minute.
+    refetchInterval: (query) =>
+      query.state.data?.some((d) => !d.pointsHere || !d.hasCertificate) ? 20_000 : false,
   });
 
 export const envQuery = (id: string) =>
   queryOptions({
     queryKey: ["application", id, "env"],
-    queryFn: () => api<{ vars: EnvVar[]; linked: LinkedVariable[] }>(`/api/applications/${id}/env`),
+    queryFn: () =>
+      api<{ vars: AppVar[]; linked: LinkedVariable[]; shared: string[] }>(
+        `/api/applications/${id}/env`,
+      ),
+  });
+
+export const sharedVarsQuery = (project: string) =>
+  queryOptions({
+    queryKey: ["projects", project, "variables"],
+    queryFn: () => api<{ vars: SharedVar[] }>(`/api/projects/${project}/variables`),
   });
 
 export const appLogsQuery = (id: string, follow: boolean) =>
@@ -228,9 +248,75 @@ export const serviceSeriesQuery = (id: string, range: MonitorRange) =>
     placeholderData: (previous: ServiceSeries | undefined) => previous,
   });
 
+/** Reading logs costs the server a Docker command per service, so it asks twice a minute. */
+export const serviceLogsQuery = (filter: {
+  range: LogRange;
+  project?: string;
+  service?: string;
+  level?: LogLevel;
+  search?: string;
+}) =>
+  queryOptions({
+    queryKey: ["monitoring", "logs", filter] as const,
+    queryFn: () => {
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries(filter)) if (value) query.set(key, value);
+      return api<ServiceLogs>(`/api/monitoring/logs?${query}`);
+    },
+    refetchInterval: 30_000,
+    // Keeps the lines on screen while another time or service loads, but not another project's.
+    placeholderData: (previous: ServiceLogs | undefined, query) =>
+      query?.queryKey[2].project === filter.project ? previous : undefined,
+  });
+
+export const incidentQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["monitoring", "incident", id],
+    queryFn: () => api<IncidentReport>(`/api/monitoring/incidents/${id}`),
+    // While it goes on there is more to tell every minute. After that it never changes.
+    refetchInterval: ({ state }) => (state.data?.incident.resolvedAt ? false : 60_000),
+  });
+
+const projectParam = (project?: string) => (project ? `?project=${project}` : "");
+
+export const trafficQuery = (filter: { range: MonitorRange; project?: string; app?: string }) =>
+  queryOptions({
+    queryKey: ["monitoring", "traffic", filter] as const,
+    queryFn: () => {
+      const search = new URLSearchParams({ range: filter.range });
+      if (filter.project) search.set("project", filter.project);
+      if (filter.app) search.set("app", filter.app);
+      return api<TrafficReport>(`/api/monitoring/traffic?${search}`);
+    },
+    refetchInterval: 60_000,
+    // Another range or app of the same project: the old numbers stay until the new ones are here.
+    placeholderData: (previous, query) =>
+      query?.queryKey[2].project === filter.project ? previous : undefined,
+  });
+
+export const uptimeQuery = (project?: string) =>
+  queryOptions({
+    queryKey: ["monitoring", "uptime", project],
+    queryFn: () => api<UptimeOverview>(`/api/monitoring/uptime${projectParam(project)}`),
+    refetchInterval: 60_000,
+  });
+
+/** The server connects to every domain for this, so it is asked once and kept for a while. */
+export const certificatesQuery = (project?: string) =>
+  queryOptions({
+    queryKey: ["monitoring", "certificates", project],
+    queryFn: async () =>
+      (
+        await api<{ certificates: CertificateStatus[] }>(
+          `/api/monitoring/certificates${projectParam(project)}`,
+        )
+      ).certificates,
+    staleTime: 60_000,
+  });
+
 export const alertSettingsQuery = queryOptions({
   queryKey: ["monitoring", "alerts"],
-  queryFn: async () => (await api<{ alerts: AlertSettings }>("/api/monitoring/alerts")).alerts,
+  queryFn: () => api<AlertSettings>("/api/monitoring/alerts"),
 });
 
 // ---------------------------------------------------------------- security

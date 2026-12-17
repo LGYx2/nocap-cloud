@@ -36,7 +36,17 @@ export class FakeRuntime implements Runtime {
     return { sha: "0123456789abcdef0123456789abcdef01234567", message: "Add health check" };
   }
 
-  async build(_dir: string, dockerfile: string, tag: string, log: LogLine) {
+  /** Build arguments of each build. */
+  readonly buildArgs: Array<Record<string, string>> = [];
+
+  async build(
+    _dir: string,
+    dockerfile: string,
+    tag: string,
+    log: LogLine,
+    args: Record<string, string> = {},
+  ) {
+    this.buildArgs.push(args);
     this.calls.push(`build ${dockerfile} ${tag}`);
     log("#1 [internal] load build definition");
     if (this.failBuild) {
@@ -82,8 +92,27 @@ export class FakeRuntime implements Runtime {
     if (dbIndex >= 0) this.databaseList.splice(dbIndex, 1);
   }
 
+  /** What each container wrote, for tests that need more than one plain line. */
+  readonly output = new Map<string, string | Error>();
+
   async logs(containerId: string) {
-    return `${containerId} listening on port 3000`;
+    const text = this.output.get(containerId);
+    if (text instanceof Error) throw text;
+    return text ?? `${containerId} listening on port 3000`;
+  }
+
+  /** Images someone removed from the server. */
+  readonly goneImages = new Set<string>();
+
+  async hasImage(image: string) {
+    return !this.goneImages.has(image);
+  }
+
+  /** Lines in Traefik's log. */
+  readonly requests: string[] = [];
+
+  async proxyLogs(since: string, onLine: LogLine) {
+    this.requests.filter((line) => line >= since).forEach((line) => onLine(line));
   }
 
   async action(containerId: string, action: AppAction) {

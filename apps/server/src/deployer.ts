@@ -8,13 +8,16 @@ import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { and, eq, inArray, ne } from "drizzle-orm";
-import { applications, deployments, domains, envVars, type Database } from "@nocap/db";
+import { applications, deployments, domains, envVars, sharedVars, type Database } from "@nocap/db";
+import { isPublicVariable } from "@nocap/shared";
 import type { Config } from "./config";
 import { SecretBox } from "./crypto";
 import type { DatabaseService } from "./databases";
 import { detectStack } from "./detect";
+import type { DomainService } from "./domains";
 import type { GitService } from "./git";
-import { CommandError, projectNetwork, short, type Runtime } from "./runtime";
+import type { LogStore } from "./log-store";
+import { CommandError, containerName, projectNetwork, short, type Runtime } from "./runtime";
 
 interface Logger {
   info: (obj: unknown, msg?: string) => void;
@@ -30,11 +33,19 @@ export interface DeployerOptions {
   git?: GitService;
   /** Gives apps the connection URLs of their linked databases. */
   databases?: DatabaseService;
+  /** Saves what the old version wrote before it is removed. */
+  logs?: LogStore;
+  /** Sends visitors to the new version. */
+  domains?: DomainService;
+  /** How long Traefik gets to follow, before the old container goes away. */
+  moveMs?: number;
   /** How long a new container must stay up before traffic moves to it. */
   settleMs?: number;
 }
 
 const ACTIVE = ["queued", "building"] as const;
+/** `trigger` of a deployment that runs an older version again. */
+export const GO_BACK = "go_back";
 
 export class Deployer {
   private readonly queue: string[] = [];
@@ -71,11 +82,21 @@ export class Deployer {
   }
 
   /** Queues a deployment of the app and returns its id right away. */
-  async enqueue(applicationId: string, trigger: string): Promise<string> {
+  async enqueue(
+    applicationId: string,
+    trigger: string,
+    /** The version to go back to: its image runs again, and nothing is built. */
+    version?: Pick<typeof deployments.$inferSelect, "imageTag" | "commitSha" | "commitMessage">,
+  ): Promise<string> {
     const { db } = this.options;
     const [row] = await db
       .insert(deployments)
-      .values({ applicationId, trigger, status: "queued" })
+      .values({
+        ...{ applicationId, trigger, status: "queued" },
+        imageTag: version?.imageTag,
+        commitSha: version?.commitSha,
+        commitMessage: version?.commitMessage,
+      })
       .returning({ id: deployments.id });
     if (!row) throw new Error("Deployment was not created");
     await db
@@ -147,8 +168,32 @@ export class Deployer {
       log(`Deployment ${short(deploymentId)} of ${app.name}`);
 
       // 1. Get the image.
+      // A name set in the app wins over a shared one, and a linked database over both.
+      const vars = await this.environment(app.id);
+      const own = (where: "build" | "run") =>
+        Object.fromEntries(vars.filter((v) => v[where]).map((v) => [v.key, v.value]));
+      const shared = (await this.sharedEnvironment(app.projectId)).filter(
+        ({ key }) => !vars.some((v) => v.key === key),
+      );
+      const linked = (await this.options.databases?.linkedEnv(app.id)) ?? {};
+      const forBuild = {
+        ...Object.fromEntries(
+          shared
+            .filter(({ key }) => isPublicVariable(key) && !(key in linked))
+            .map((v) => [v.key, v.value]),
+        ),
+        ...own("build"),
+      };
+
       let image: string;
-      if (app.buildType === "image") {
+      const back = deployment.trigger === GO_BACK;
+      if (back) {
+        if (!deployment.imageTag) throw new DeployError("That version has no image.");
+        image = deployment.imageTag;
+        step(`Going back to ${deployment.commitSha?.slice(0, 7) ?? image}`);
+        if (app.buildType === "image") await runtime.pull(image, log);
+        else log("The image is still here, so nothing is built.");
+      } else if (app.buildType === "image") {
         if (!app.image) throw new DeployError("The app has no image set.");
         step(`Pulling ${app.image}`);
         await runtime.pull(app.image, log);
@@ -186,12 +231,16 @@ export class Deployer {
 
         image = `nocap/${short(app.id)}:${short(deploymentId)}`;
         step(`Building ${app.dockerfilePath}`);
-        await runtime.build(workdir, app.dockerfilePath, image, log);
+        if (Object.keys(forBuild).length > 0) {
+          log(`Build variables: ${Object.keys(forBuild).join(", ")}`);
+        }
+        await runtime.build(workdir, app.dockerfilePath, image, log, forBuild);
       }
       await db.update(deployments).set({ imageTag: image }).where(eq(deployments.id, deploymentId));
 
-      const env = await this.environment(app.id);
-      const linked = (await this.options.databases?.linkedEnv(app.id)) ?? {};
+      const env = { ...Object.fromEntries(shared.map((v) => [v.key, v.value])), ...own("run") };
+      const used = shared.map((v) => v.key).filter((key) => !(key in linked));
+      if (used.length > 0) log(`Shared variables: ${used.join(", ")}`);
       if (Object.keys(linked).length > 0) {
         log(`Linked databases: ${Object.keys(linked).join(", ")}`);
         Object.assign(env, linked);
@@ -201,7 +250,9 @@ export class Deployer {
       await runtime.ensureNetwork(network);
 
       // 2. Release command (migrations), in the new image, while the old version still serves.
-      if (app.releaseCommand) {
+      if (app.releaseCommand && back) {
+        log("The release command is not run. The database stays as it is.");
+      } else if (app.releaseCommand) {
         step(`Running the release command: ${app.releaseCommand}`);
         await runtime
           .runOnce(
@@ -240,7 +291,6 @@ export class Deployer {
           image,
           port,
           env,
-          domains: hosts.map((h) => h.hostname),
           network,
           memoryMb: app.memoryMb,
           cpus: app.cpus,
@@ -261,7 +311,21 @@ export class Deployer {
         throw new DeployError("The app stopped right after it started. Check its logs above.");
       }
 
-      // 5. Switch over: remove older containers and mark older deployments as replaced.
+      // 5. Switch over: send visitors to the new container, then remove older ones and mark their
+      // deployments as replaced.
+      await db.update(deployments).set({ port }).where(eq(deployments.id, deploymentId));
+      const container = containerName(app.id, deploymentId);
+      try {
+        await this.options.domains?.moveTo(app.id, { container, port });
+      } catch (err) {
+        this.options.log.error({ err, deploymentId }, "the routes could not be written");
+        await runtime.remove(containerId).catch(() => undefined);
+        throw new DeployError("Visitors could not be sent to the new version, so it was removed.");
+      }
+      if (hosts.length > 0) {
+        await new Promise((done) => setTimeout(done, this.options.moveMs ?? 4000));
+      }
+      await this.options.logs?.collect([{ id: app.id, kind: "app" }]);
       for (const container of await runtime.containers(app.id)) {
         if (container.id !== containerId && !containerId.startsWith(container.id)) {
           await runtime.remove(container.id).catch(() => undefined);
@@ -307,16 +371,36 @@ export class Deployer {
     }
   }
 
-  private async environment(applicationId: string): Promise<Record<string, string>> {
-    const { db, config } = this.options;
-    const rows = await db
-      .select({ key: envVars.key, valueEnc: envVars.valueEnc })
-      .from(envVars)
-      .where(eq(envVars.applicationId, applicationId));
-    if (rows.length === 0) return {};
+  private async environment(applicationId: string) {
+    return this.openAll(
+      await this.options.db
+        .select({
+          key: envVars.key,
+          valueEnc: envVars.valueEnc,
+          build: envVars.build,
+          run: envVars.run,
+        })
+        .from(envVars)
+        .where(eq(envVars.applicationId, applicationId)),
+    );
+  }
+
+  private async sharedEnvironment(projectId: string) {
+    return this.openAll(
+      await this.options.db
+        .select({ key: sharedVars.key, valueEnc: sharedVars.valueEnc })
+        .from(sharedVars)
+        .where(eq(sharedVars.projectId, projectId)),
+    );
+  }
+
+  /** The same rows with their values, opened with the master key. */
+  private openAll<T extends { valueEnc: string }>(rows: T[]): Array<T & { value: string }> {
+    const { config } = this.options;
+    if (rows.length === 0) return [];
     if (!config.NOCAP_SECRET) throw new DeployError("NOCAP_SECRET is not set on the server.");
     const box = new SecretBox(config.NOCAP_SECRET);
-    return Object.fromEntries(rows.map((row) => [row.key, box.open(row.valueEnc)]));
+    return rows.map((row) => ({ ...row, value: box.open(row.valueEnc) }));
   }
 }
 

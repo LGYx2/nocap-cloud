@@ -13,6 +13,7 @@ import {
   ENGINE_SPECS,
 } from "./engines";
 import { HttpError } from "./http";
+import type { LogStore } from "./log-store";
 import { CommandError, projectNetwork, type Runtime } from "./runtime";
 import { UUID } from "./views";
 
@@ -24,6 +25,7 @@ export interface DatabaseServiceOptions {
   db: Database;
   config: Config;
   runtime: Runtime;
+  logs?: LogStore;
   log: Logger;
 }
 
@@ -69,7 +71,10 @@ export class DatabaseService {
         .set({ status: "starting", error: null })
         .where(eq(databases.id, row.id));
       const existing = await runtime.databaseContainer(row.id);
-      if (existing) await runtime.remove(existing.id);
+      if (existing) {
+        await this.options.logs?.collect([{ id: row.id, kind: "database" }]);
+        await runtime.remove(existing.id);
+      }
       const spec = ENGINE_SPECS[row.engine];
       const network = projectNetwork(row.projectId);
       await runtime.ensureNetwork(network);

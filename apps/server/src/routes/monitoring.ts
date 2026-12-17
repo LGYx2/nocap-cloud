@@ -1,24 +1,22 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { incidents, metrics, settings, uptimeChecks } from "@nocap/db";
+import { addressChecks, incidents, metrics, uptimeChecks } from "@nocap/db";
 import {
-  alertSettingsSchema,
+  LOG_RANGES,
   MONITOR_RANGES,
-  type AlertSettings,
   type Incident,
   type IncidentKind,
+  type LogRange,
   type MetricPoint,
   type MonitoredService,
   type MonitoringOverview,
   type MonitorRange,
+  type ServiceLogs,
   type ServiceSeries,
 } from "@nocap/shared";
 import type { AppContext } from "../app";
-import { audit } from "../audit";
-import { secretBox } from "../crypto";
 import { loadDatabases } from "../databases";
-import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
-import { ALERT_WEBHOOK_KEY } from "../monitor";
+import { HttpError, requireAuth } from "../http";
 import { serverStats } from "../server-stats";
 import { loadApplications, UUID } from "../views";
 
@@ -38,7 +36,11 @@ const slot = (column: typeof metrics.at | typeof uptimeChecks.at, seconds: numbe
     Number,
   );
 
-const toIncident = (row: typeof incidents.$inferSelect): Incident => ({
+export const toIncident = (
+  row: typeof incidents.$inferSelect,
+  projectId: string | null,
+): Incident => ({
+  projectId,
   id: row.id,
   kind: row.kind as IncidentKind,
   targetId: row.targetId,
@@ -48,8 +50,18 @@ const toIncident = (row: typeof incidents.$inferSelect): Incident => ({
   resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
 });
 
+/** Most lines sent to the browser at once. */
+const LOG_LINES = 2000;
+
+const LOG_RANGE_MS: Record<LogRange, number> = {
+  "15m": 15 * 60_000,
+  "1h": 3_600_000,
+  "24h": 86_400_000,
+  "7d": 7 * 86_400_000,
+};
+
 export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
-  const { db, config, monitor } = ctx;
+  const { db, config, logs } = ctx;
 
   async function series(range: MonitorRange, target?: string) {
     const { ms, bucket } = RANGES[range];
@@ -83,7 +95,7 @@ export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): P
       const range = readRange(request.query.range);
       const { ms, bucket } = RANGES[range];
       const since = new Date(Date.now() - ms);
-      const [rows, uptime, apps, dbs, server, recent] = await Promise.all([
+      const [rows, uptime, apps, dbs, server, recent, addresses] = await Promise.all([
         series(range),
         db
           .select({
@@ -100,6 +112,7 @@ export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): P
         loadDatabases(db, {}),
         serverStats(config.DATA_DIR),
         db.select().from(incidents).orderBy(desc(incidents.startedAt)).limit(30),
+        db.select().from(addressChecks),
       ]);
 
       const byTarget = new Map<string, MetricPoint[]>();
@@ -163,7 +176,12 @@ export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): P
         services,
         // Ongoing incidents first, then the newest.
         incidents: recent
-          .map(toIncident)
+          .map((row) =>
+            toIncident(
+              row,
+              [...apps, ...addresses].find((t) => t.id === row.targetId)?.projectId ?? null,
+            ),
+          )
           .sort((a, b) => Number(Boolean(a.resolvedAt)) - Number(Boolean(b.resolvedAt))),
       };
     },
@@ -217,48 +235,41 @@ export async function monitoringRoutes(app: FastifyInstance, ctx: AppContext): P
     },
   );
 
-  // ---------------------------------------------------------------- alerts
+  // ---------------------------------------------------------------- logs
 
-  async function alertSettings(): Promise<AlertSettings> {
-    const url = await monitor.webhook();
-    return { webhookHost: url ? new URL(url).host : null };
-  }
+  app.get<{
+    Querystring: {
+      range?: string;
+      project?: string;
+      service?: string;
+      search?: string;
+      level?: string;
+    };
+  }>("/api/monitoring/logs", { preHandler: requireAuth }, async (request): Promise<ServiceLogs> => {
+    const { project, service, search, level } = request.query;
+    const range = LOG_RANGES.find((r) => r === request.query.range) ?? "15m";
+    const [apps, dbs] = await Promise.all([loadApplications(db, {}), loadDatabases(db, {})]);
+    const services = [
+      ...apps.map((a) => ({ ...a, kind: "app" as const })),
+      ...dbs.map((d) => ({ ...d, kind: "database" as const })),
+    ]
+      .filter((s) => !project || s.projectId === project)
+      .map(({ id, kind, name, projectId }) => ({ id, kind, name, projectId }));
 
-  app.get("/api/monitoring/alerts", { preHandler: requireAuth }, async () => ({
-    alerts: await alertSettings(),
-  }));
-
-  app.put("/api/monitoring/alerts", { preHandler: requireAuth }, async (request, reply) => {
-    const input = parseBody(alertSettingsSchema, request, reply);
-    if (!input) return;
-    // Alerts report strange sign-ins, so a stranger must not be able to switch them off.
-    await confirmGuards(db).once(request);
-    if (input.webhookUrl) {
-      // The address is a secret: whoever has it can post to the channel.
-      const value = secretBox(config.NOCAP_SECRET).seal(input.webhookUrl);
-      await db
-        .insert(settings)
-        .values({ key: ALERT_WEBHOOK_KEY, value })
-        .onConflictDoUpdate({ target: settings.key, set: { value } });
-    } else {
-      await db.delete(settings).where(eq(settings.key, ALERT_WEBHOOK_KEY));
-    }
-    await audit(db, { action: "alerts.updated", userId: request.user?.id, ip: request.ip });
-    return { alerts: await alertSettings() };
+    const wanted = services.filter((s) => !service || s.id === service);
+    const unread = await logs.collect(wanted);
+    const found = await logs.search({
+      services: wanted.map((s) => s.id),
+      since: new Date(Date.now() - LOG_RANGE_MS[range]),
+      text: search?.slice(0, 200),
+      level: level === "warn" || level === "error" ? level : undefined,
+      limit: LOG_LINES,
+    });
+    return {
+      range,
+      services,
+      ...found,
+      unread: services.filter((s) => unread.includes(s.id)).map((s) => s.name),
+    };
   });
-
-  app.post(
-    "/api/monitoring/alerts/test",
-    { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: "1 minute" } } },
-    async () => {
-      if (!(await monitor.webhook())) throw new HttpError(409, "Save a webhook address first.");
-      const sent = await monitor.alert(
-        "This is a test alert. Alerts are set up correctly.",
-        "test",
-        "event",
-      );
-      if (!sent) throw new HttpError(502, "The webhook did not accept the message.");
-      return { sent };
-    },
-  );
 }

@@ -40,6 +40,8 @@ export const BRAND_COLORS = {
   github: null,
   gitlab: "#FC6D26",
   git: "#F03C2E",
+  discord: "#5865F2",
+  telegram: "#26A5E4",
 } as const;
 
 export type BrandId = keyof typeof BRAND_COLORS;

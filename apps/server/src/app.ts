@@ -15,20 +15,27 @@ import { setUpAudit } from "./audit";
 import { AccessList } from "./auth/access";
 import { PasskeyService } from "./auth/passkeys";
 import { findSession, readSessionToken, type SessionState } from "./auth/sessions";
+import { Certificates } from "./certificates";
 import type { Config } from "./config";
 import { DatabaseService } from "./databases";
 import { Deployer } from "./deployer";
+import { DomainService } from "./domains";
 import { GitService } from "./git";
 import { ConfirmError } from "./http";
+import { LogStore } from "./log-store";
 import { Monitor } from "./monitor";
+import { alertRoutes } from "./routes/alerts";
 import { applicationRoutes } from "./routes/applications";
 import { authRoutes } from "./routes/auth";
 import { databaseRoutes } from "./routes/databases";
 import { gitRoutes } from "./routes/git";
+import { incidentRoutes } from "./routes/incidents";
 import { monitoringRoutes } from "./routes/monitoring";
 import { overviewRoutes } from "./routes/overview";
 import { projectRoutes } from "./routes/projects";
 import { securityRoutes } from "./routes/security";
+import { trafficRoutes } from "./routes/traffic";
+import { uptimeRoutes } from "./routes/uptime";
 import { DockerCliRuntime, type Runtime } from "./runtime";
 
 declare module "fastify" {
@@ -40,6 +47,7 @@ declare module "fastify" {
     deployer: Deployer;
     databases: DatabaseService;
     monitor: Monitor;
+    domains: DomainService;
   }
 }
 
@@ -51,6 +59,9 @@ export interface AppContext {
   git: GitService;
   databases: DatabaseService;
   monitor: Monitor;
+  logs: LogStore;
+  certificates: Certificates;
+  domains: DomainService;
   passkeys: PasskeyService;
   access: AccessList;
 }
@@ -64,6 +75,9 @@ export interface AppOptions {
   git?: GitService;
   databases?: DatabaseService;
   monitor?: Monitor;
+  logs?: LogStore;
+  certificates?: Certificates;
+  domains?: DomainService;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -109,11 +123,16 @@ export async function buildApp(
 
   const runtime = options.runtime ?? new DockerCliRuntime();
   const git = options.git ?? new GitService(db, config);
-  const databases = options.databases ?? new DatabaseService({ db, config, runtime, log: app.log });
+  const logs = options.logs ?? new LogStore(runtime, config);
+  const databases =
+    options.databases ?? new DatabaseService({ db, config, runtime, logs, log: app.log });
+  const certificates = options.certificates ?? new Certificates();
+  const domains = options.domains ?? new DomainService({ db, config, certificates, log: app.log });
   const deployer =
-    options.deployer ?? new Deployer({ db, config, runtime, git, databases, log: app.log });
+    options.deployer ??
+    new Deployer({ db, config, runtime, git, databases, logs, domains, log: app.log });
   // Created here, started in index.ts: tests run its rounds by hand.
-  const monitor = options.monitor ?? new Monitor({ db, config, runtime, log: app.log });
+  const monitor = options.monitor ?? new Monitor({ db, config, runtime, logs, log: app.log });
   setUpAudit(db, config.NOCAP_SECRET);
   const passkeys = new PasskeyService(db);
   const access = new AccessList(db);
@@ -125,13 +144,20 @@ export async function buildApp(
     git,
     databases,
     monitor,
+    logs,
+    certificates,
+    domains,
     passkeys,
     access,
   };
   app.decorate("deployer", deployer);
   app.decorate("databases", databases);
   app.decorate("monitor", monitor);
-  app.addHook("onClose", async () => monitor.stop());
+  app.decorate("domains", domains);
+  app.addHook("onClose", async () => {
+    monitor.stop();
+    domains.stop();
+  });
 
   app.decorateRequest("user", null);
   app.decorateRequest("session", null);
@@ -204,6 +230,10 @@ export async function buildApp(
   await gitRoutes(app, ctx);
   await databaseRoutes(app, ctx);
   await monitoringRoutes(app, ctx);
+  await incidentRoutes(app, ctx);
+  await uptimeRoutes(app, ctx);
+  await trafficRoutes(app, ctx);
+  await alertRoutes(app, ctx);
   await securityRoutes(app, ctx);
 
   const publicDir = config.PUBLIC_DIR;

@@ -104,6 +104,8 @@ apply() {
     env_set NOCAP_PUBLIC ""
     env_set NOCAP_PUBLIC_RULE ""
   fi
+  # The panel compares this server's address with the DNS of each domain.
+  (server_ip) >/dev/null
   # The installer starts everything itself, after its last change.
   [ "${NOCAP_NO_RESTART:-0}" = "1" ] || compose up -d
 }
