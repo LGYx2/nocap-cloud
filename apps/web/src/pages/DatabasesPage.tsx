@@ -1,91 +1,90 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
-import { DatabaseForm, EngineMark, engineLabel, versionLabel } from "../components/database";
+import { BrandIcon } from "../components/brand";
+import { DatabaseForm, engineLabel, versionLabel } from "../components/database";
 import { Dialog } from "../components/dialog";
-import { BoxIcon, DatabaseIcon, PlusIcon } from "../components/icons";
-import { StatusBadge } from "../components/status";
+import { DatabaseIcon, PlusIcon } from "../components/icons";
+import { ProjectFilter } from "../components/project-filter";
+import { StatusText } from "../components/status";
 import { Alert, Button } from "../components/ui";
-import { timeAgo } from "../lib/format";
-import { databasesQuery } from "../queries";
-import { PageHeader } from "./AppShell";
+import { databasesQuery, projectsQuery } from "../queries";
+import { Page } from "./AppShell";
 
+/** Every database on the server, or those of one project. */
 export function DatabasesPage() {
-  const navigate = useNavigate();
-  const { data: databases = [], isPending, error } = useQuery(databasesQuery);
+  const { project } = useSearch({ from: "/app/databases" });
+  const navigate = useNavigate({ from: "/databases" });
+  const { data: all = [], isPending, error } = useQuery(databasesQuery);
+  const { data: projects = [] } = useQuery(projectsQuery);
   const [adding, setAdding] = useState(false);
+  const databases = project ? all.filter((db) => db.projectId === project) : all;
+  const name = projects.find((p) => p.id === project)?.name;
 
   return (
-    <>
-      <PageHeader
-        crumbs={[{ label: "Databases" }]}
-        actions={
+    <Page
+      crumbs={[{ label: "Databases" }]}
+      title="Databases"
+      description={`Every database ${name ? `in ${name}` : "on this server"}. Each keeps its data in its own volume, and only apps on this server can reach it.`}
+      actions={
+        <>
+          {project ? null : (
+            <ProjectFilter onPick={(id) => void navigate({ search: { project: id } })} />
+          )}
           <Button onClick={() => setAdding(true)}>
             <PlusIcon />
             New database
           </Button>
-        }
-      />
-      <main className="mx-auto max-w-6xl px-4 py-6 md:px-8 md:py-8">
-        <h1 className="text-2xl font-semibold tracking-tight">Databases</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          PostgreSQL, MySQL, MariaDB, MongoDB and Redis in one click. Each keeps its data in its own
-          volume and is reachable only by apps on this server.
-        </p>
-
-        {error ? (
-          <div className="mt-6">
-            <Alert>{error.message}</Alert>
-          </div>
-        ) : isPending ? (
-          <div className="mt-6 h-32 animate-pulse rounded-2xl bg-muted/50" aria-busy="true" />
-        ) : databases.length === 0 ? (
-          <div className="mt-6 flex flex-col items-center rounded-2xl border border-dashed px-6 py-14 text-center">
-            <div className="flex size-11 items-center justify-center rounded-lg border bg-muted">
-              <DatabaseIcon className="size-5" />
-            </div>
-            <h2 className="mt-4 text-sm font-semibold">No databases yet</h2>
-            <p className="mt-1.5 max-w-sm text-sm text-muted-foreground">
-              Create one and link it to an app. The app gets a ready connection URL, like
-              DATABASE_URL, on its next deploy.
-            </p>
-            <Button className="mt-5" variant="outline" onClick={() => setAdding(true)}>
-              <PlusIcon />
-              Create a database
-            </Button>
-          </div>
-        ) : (
-          <ul className="mt-6 divide-y overflow-hidden rounded-2xl border bg-card shadow-xs">
-            {databases.map((db) => (
-              <li key={db.id}>
-                <Link
-                  to="/databases/$databaseId"
-                  params={{ databaseId: db.id }}
-                  className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 transition-colors hover:bg-accent/50"
-                >
-                  <EngineMark engine={db.engine} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{db.name}</span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {engineLabel(db.engine)} {versionLabel(db.version)} · {db.projectName}
-                    </span>
+        </>
+      }
+    >
+      {error ? (
+        <Alert>{error.message}</Alert>
+      ) : isPending ? (
+        <div className="h-32 animate-pulse rounded-2xl bg-muted/50" aria-busy="true" />
+      ) : databases.length === 0 ? (
+        <div className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-14 text-center">
+          <DatabaseIcon className="size-6 text-muted-foreground" />
+          <h2 className="mt-3 text-sm font-semibold">No databases yet</h2>
+          <p className="mt-1.5 max-w-sm text-sm text-muted-foreground">
+            Create one and link it to an app. The app gets a ready connection URL, like
+            DATABASE_URL, on its next deploy.
+          </p>
+          <Button className="mt-5" variant="outline" onClick={() => setAdding(true)}>
+            <PlusIcon />
+            Create a database
+          </Button>
+        </div>
+      ) : (
+        <ul className="divide-y rounded-2xl border bg-card px-5 py-1">
+          {databases.map((db) => (
+            <li key={db.id}>
+              <Link
+                to="/databases/$databaseId"
+                params={{ databaseId: db.id }}
+                className="group flex flex-wrap items-center gap-x-3.5 gap-y-1 py-3"
+              >
+                <BrandIcon name={db.engine} className="size-[22px]" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium group-hover:underline">
+                    {db.name}
                   </span>
-                  <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground sm:flex sm:w-48">
-                    <BoxIcon className="size-3.5 shrink-0" />
-                    {db.links.length === 0
-                      ? "Not linked"
-                      : [...new Set(db.links.map((l) => l.applicationName))].join(", ")}
+                  <span className="block truncate text-[13px] text-muted-foreground">
+                    {engineLabel(db.engine)} {versionLabel(db.version)}
+                    {project ? "" : `, in ${db.projectName}`}
                   </span>
-                  <span className="hidden w-28 text-right text-xs text-muted-foreground md:block">
-                    {timeAgo(db.createdAt)}
-                  </span>
-                  <StatusBadge status={db.status} />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </main>
+                </span>
+                <span className="truncate text-[13px] text-muted-foreground max-sm:order-last max-sm:w-full max-sm:pl-9 sm:w-48">
+                  {db.links.length === 0
+                    ? "Not linked to an app"
+                    : `Used by ${[...new Set(db.links.map((l) => l.applicationName))].join(", ")}`}
+                </span>
+                <StatusText status={db.status} className="sm:w-20" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <Dialog
         open={adding}
@@ -95,6 +94,7 @@ export function DatabasesPage() {
         size="lg"
       >
         <DatabaseForm
+          projectId={project}
           onCancel={() => setAdding(false)}
           onDone={(db) => {
             setAdding(false);
@@ -102,6 +102,6 @@ export function DatabasesPage() {
           }}
         />
       </Dialog>
-    </>
+    </Page>
   );
 }

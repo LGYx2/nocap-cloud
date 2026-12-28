@@ -27,6 +27,9 @@ sudo nocap rollback
 Returns to the version from before the last update, with the panel's data from that moment. What you
 changed in the panel since then is lost, so it asks first. Apps and their databases stay as they are.
 
+Going back from the version that brought domain status to an older one is an exception: apps that were
+deployed in the meantime have no address until you deploy them again.
+
 ## What the backups hold
 
 The backups hold the panel's own database: projects, apps, settings and encrypted secrets. They do not

@@ -336,7 +336,9 @@ describe("confirming it is you", () => {
     await send("PUT", env, { vars: [{ key: "API_KEY", value: "s3cret" }] });
 
     await t.db.update(sessions).set({ confirmedAt: new Date(Date.now() - 6 * 60_000) });
-    expect((await send("GET", env)).json().vars).toEqual([{ key: "API_KEY", value: null }]);
+    expect((await send("GET", env)).json().vars).toEqual([
+      { key: "API_KEY", value: null, build: false, run: true },
+    ]);
     expect((await send("POST", `${env}/reveal`)).json()).toMatchObject({ confirm: true });
     expect((await send("GET", `/api/applications/${id}/deploy-token`)).statusCode).toBe(403);
 
@@ -384,7 +386,10 @@ describe("sessions and devices", () => {
 
   it("alerts about a new browser, not about a known one", async () => {
     await confirm(t);
-    await send("PUT", "/api/monitoring/alerts", { webhookUrl: "https://hooks.example.com/x" });
+    await send("POST", "/api/monitoring/channels", {
+      type: "webhook",
+      url: "https://hooks.example.com/x",
+    });
     await signIn({ cookie });
     const chrome = "Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Safari/537";
     await signIn({ headers: { "user-agent": chrome } });

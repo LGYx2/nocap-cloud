@@ -20,7 +20,7 @@ const SOURCES: Array<{ value: AppSource; label: string; detail: string; icon: ty
   ];
 
 const selectClass =
-  "h-9 w-full rounded-lg border border-input bg-field px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+  "h-9 w-full rounded-lg border border-input bg-field px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 /** Searchable list of the repositories a connected account can read. */
 function RepoPicker({

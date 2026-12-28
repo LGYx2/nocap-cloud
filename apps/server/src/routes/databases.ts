@@ -164,6 +164,7 @@ export async function databaseRoutes(app: FastifyInstance, ctx: AppContext): Pro
         throw new HttpError(503, "Docker is not reachable on this server.");
       });
       await db.delete(databases).where(eq(databases.id, current.id));
+      await ctx.logs.forget(current.id);
       await record(request, "database.deleted", current.id, { name: current.name, keepData });
       return reply.code(204).send();
     },

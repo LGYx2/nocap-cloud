@@ -80,6 +80,12 @@ export const applicationUpdateSchema = z.object({
   dockerfilePath: dockerfilePath.optional(),
   image: image.optional(),
   port: port.optional(),
+  healthPath: z
+    .string()
+    .trim()
+    .max(200)
+    .regex(/^\/(?!\/)[^\s#]*$/, { error: "A path in the app, like /health" })
+    .optional(),
   autoDeploy: z.boolean().optional(),
   /** Empty clears it. */
   releaseCommand: z
@@ -119,6 +125,8 @@ export interface Application {
   dockerfilePath: string;
   image: string | null;
   port: number;
+  /** The page asked for once a minute to see if the app answers. */
+  healthPath: string;
   /** Runs in the new version before traffic moves to it, for migrations. */
   releaseCommand: string | null;
   /** Limits for its container, or null for none. */
@@ -170,14 +178,33 @@ export const domainInputSchema = z.object({
     .regex(/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, {
       error: "Enter a domain, like app.example.com",
     }),
+  /** Also add the same name with www., which sends visitors on to this one. */
+  www: z.boolean().default(false),
 });
 export type DomainInput = z.input<typeof domainInputSchema>;
+
+export const domainUpdateSchema = z.object({
+  /** Another domain of the same app, or null to open the app. */
+  redirectTo: z.string().trim().toLowerCase().max(253).nullable(),
+});
+export type DomainUpdate = z.input<typeof domainUpdateSchema>;
 
 export interface Domain {
   id: string;
   applicationId: string;
   hostname: string;
   https: boolean;
+  /** The domain it sends visitors on to, or null when it opens the app. */
+  redirectTo: string | null;
+  /** When its DNS was last looked up, or null before the first time. */
+  checkedAt: string | null;
+  pointsHere: boolean;
+  /** The other address it points to. Null when it has no record yet. */
+  pointsTo: string | null;
+  /** An IPv6 record next to the right one, which may lead visitors somewhere else. */
+  ipv6: string | null;
+  /** It answers with a valid certificate. */
+  hasCertificate: boolean;
   createdAt: string;
 }
 
@@ -195,6 +222,9 @@ export const envVarsSchema = z.object({
           .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, { error: "Letters, numbers and _ only" }),
         /** Left out, or null, keeps the value that is already saved. */
         value: z.string().max(ENV_VALUE_MAX, { error: "Value is too long" }).nullish(),
+        /** Where an app gets it. Left out: the running app, and the build for public names. */
+        build: z.boolean().optional(),
+        run: z.boolean().optional(),
       }),
     )
     .max(ENV_VARS_MAX, { error: `Up to ${ENV_VARS_MAX} variables` })
@@ -208,6 +238,19 @@ export interface EnvVar {
   key: string;
   /** Null until someone confirms it is them and asks to see the values. */
   value: string | null;
+}
+
+/** A variable of an app, and where it is available. */
+export interface AppVar extends EnvVar {
+  /** A build argument, while the image is built. */
+  build: boolean;
+  /** In the environment of the container. */
+  run: boolean;
+}
+
+/** A variable of a project, and the apps that get it: those without their own value for it. */
+export interface SharedVar extends EnvVar {
+  usedBy: string[];
 }
 
 /** A variable the app gets from a linked database on every deploy. */

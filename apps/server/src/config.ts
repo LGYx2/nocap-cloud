@@ -29,6 +29,8 @@ const configSchema = z.object({
   NOCAP_SERVER_IP: z.string().optional(),
   /** Where build folders and deployment logs are kept. */
   DATA_DIR: z.string().default("./data"),
+  /** Folder that Traefik watches for the routes of the apps. Empty in development. */
+  ROUTES_DIR: z.string().optional(),
   /** Docker network shared with Traefik; apps join it so Traefik can reach them. */
   DOCKER_NETWORK: z.string().default("nocapcloud"),
   /** Set in docker-compose.yml: refuse connections that arrive through a project's network. */

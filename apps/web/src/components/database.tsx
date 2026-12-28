@@ -109,7 +109,7 @@ export function DatabaseForm({
             id="db-project"
             value={target}
             onChange={(e) => setProject(e.target.value)}
-            className="h-9 rounded-lg border border-input bg-field px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="h-9 rounded-lg border border-input bg-field px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             {projects.length === 0 ? <option value="">Create a project first</option> : null}
             {projects.map((p) => (
@@ -141,7 +141,7 @@ export function DatabaseForm({
             id="db-version"
             value={version}
             onChange={(e) => setVersion(e.target.value)}
-            className="h-9 rounded-lg border border-input bg-field px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="h-9 rounded-lg border border-input bg-field px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             {info.versions.map((v, i) => (
               <option key={v} value={v}>

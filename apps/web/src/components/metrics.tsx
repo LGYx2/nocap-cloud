@@ -4,7 +4,7 @@ import { useState } from "react";
 import { formatBytes } from "../lib/format";
 import { serviceSeriesQuery } from "../queries";
 import { LineChart, UptimeBar } from "./chart";
-import { cn } from "./ui";
+import { FilterButton } from "./ui";
 
 const RANGES: Array<{ value: MonitorRange; label: string }> = [
   { value: "1h", label: "1 hour" },
@@ -20,23 +20,17 @@ export function RangePicker({
   onChange: (range: MonitorRange) => void;
 }) {
   return (
-    <div role="radiogroup" aria-label="Time range" className="inline-flex rounded-lg border p-0.5">
+    <div role="radiogroup" aria-label="Time range" className="flex gap-2">
       {RANGES.map((range) => (
-        <button
+        <FilterButton
           key={range.value}
-          type="button"
           role="radio"
+          active={value === range.value}
           aria-checked={value === range.value}
           onClick={() => onChange(range.value)}
-          className={cn(
-            "h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
-            value === range.value
-              ? "bg-accent text-foreground"
-              : "text-muted-foreground hover:text-foreground",
-          )}
         >
           {range.label}
-        </button>
+        </FilterButton>
       ))}
     </div>
   );
@@ -54,7 +48,7 @@ export function ChartCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-2xl border bg-card p-5 shadow-xs">
+    <section className="rounded-2xl border bg-card p-5">
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <h3 className="text-sm font-semibold">{title}</h3>
         {value ? <span className="text-sm font-medium tabular-nums">{value}</span> : null}
@@ -65,7 +59,16 @@ export function ChartCard({
 }
 
 /** CPU and memory over time for one app or database, and uptime checks for apps. */
-export function MetricsPanel({ targetId, uptime }: { targetId: string; uptime: boolean }) {
+export function MetricsPanel({
+  targetId,
+  uptime,
+  traffic,
+}: {
+  targetId: string;
+  uptime: boolean;
+  /** More charts for the same time, next to CPU and memory. */
+  traffic?: (range: MonitorRange) => React.ReactNode;
+}) {
   const [range, setRange] = useState<MonitorRange>("1h");
   const { data } = useQuery(serviceSeriesQuery(targetId, range));
   const points = data?.points ?? [];
@@ -96,6 +99,7 @@ export function MetricsPanel({ targetId, uptime }: { targetId: string; uptime: b
             format={formatBytes}
           />
         </ChartCard>
+        {traffic?.(range)}
       </div>
       {uptime ? (
         <ChartCard

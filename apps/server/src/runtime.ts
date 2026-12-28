@@ -16,7 +16,6 @@ export interface RunOptions {
   image: string;
   port: number;
   env: Record<string, string>;
-  domains: string[];
   network: string;
   memoryMb?: number | null;
   cpus?: number | null;
@@ -66,14 +65,26 @@ export interface Runtime {
     dir: string,
     log: LogLine,
   ): Promise<{ sha: string; message: string }>;
-  build(dir: string, dockerfile: string, tag: string, log: LogLine): Promise<void>;
+  /** `args` are the build arguments: variables the Dockerfile reads with ARG. */
+  build(
+    dir: string,
+    dockerfile: string,
+    tag: string,
+    log: LogLine,
+    args?: Record<string, string>,
+  ): Promise<void>;
   pull(image: string, log: LogLine): Promise<void>;
   /** Starts a container for the app and returns its id. */
   run(options: RunOptions, log: LogLine): Promise<string>;
   isRunning(containerId: string): Promise<boolean>;
   containers(appId: string): Promise<AppContainer[]>;
   remove(containerId: string): Promise<void>;
-  logs(containerId: string, tail: number): Promise<string>;
+  /** Is the image still on this server? */
+  hasImage(image: string): Promise<boolean>;
+  /** The newest lines of a container, each with its time. `since` is a time Docker wrote. */
+  logs(containerId: string, tail: number, since?: string): Promise<string>;
+  /** Each line Traefik wrote since a time, with its time in front: one for each request. */
+  proxyLogs(since: string, onLine: LogLine): Promise<void>;
   action(containerId: string, action: AppAction): Promise<void>;
   /** Runs a command to completion in a throwaway container (release commands). */
   runOnce(options: ReleaseOptions, log: LogLine): Promise<void>;
@@ -88,6 +99,18 @@ export interface Runtime {
   rejoinNetworks(): Promise<void>;
   /** CPU and memory of running Nocap containers. */
   stats(): Promise<ContainerStats[]>;
+}
+
+/** Codes that color text in a terminal. In the panel they would show up as odd characters. */
+const COLOR_CODES = new RegExp(String.raw`\u001b\[[0-9;?]*[A-Za-z]`, "g");
+
+/** Output and errors arrive as two streams. The time Docker puts first puts them back in order. */
+export function inOrder(lines: string[]): string[] {
+  const time = (line: string) => line.split(" ", 1)[0] ?? "";
+  return lines
+    .map((line) => ({ line, at: time(line) }))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    .map(({ line }) => line);
 }
 
 /** Turns "45.2MiB" or "1.1GB" into bytes. */
@@ -146,12 +169,12 @@ export const short = (id: string) => id.replaceAll("-", "").slice(0, 8);
 const READ_BY_DOCKER = /^(DOCKER_|BUILDX_|BUILDKIT_)|^(PATH|HOME|SYSTEMROOT)$/i;
 
 /**
- * `--env NAME` with no value copies NAME from the environment of the docker command, so values
+ * `--env NAME` (or `--build-arg NAME`) with no value copies NAME from the environment of the docker command, so values
  * never appear in the process list or in a file on disk.
  */
-export const envFlags = (env: Record<string, string>) =>
+export const envFlags = (env: Record<string, string>, flag = "--env") =>
   Object.entries(env).flatMap(([name, value]) => [
-    "--env",
+    flag,
     READ_BY_DOCKER.test(name) ? `${name}=${value}` : name,
   ]);
 export const forContainer = (env: Record<string, string>) =>
@@ -167,20 +190,9 @@ export const projectNetwork = (projectId: string) => PROJECT_PREFIX + short(proj
 /** The panel checks that apps answer, and Traefik sends visitors to them. */
 const STACK_CONTAINERS = ["nocap", "nocap-traefik"];
 
-/** Docker labels that make Traefik route the app's domains to it, with Let's Encrypt HTTPS. */
-export function traefikLabels(options: RunOptions): Record<string, string> {
-  if (options.domains.length === 0) return {};
-  const router = `nocap-${short(options.appId)}`;
-  const rule = options.domains.map((domain) => `Host(\`${domain}\`)`).join(" || ");
-  return {
-    "traefik.enable": "true",
-    "traefik.docker.network": options.network,
-    [`traefik.http.routers.${router}.rule`]: rule,
-    [`traefik.http.routers.${router}.entrypoints`]: "websecure",
-    [`traefik.http.routers.${router}.tls.certresolver`]: "letsencrypt",
-    [`traefik.http.services.${router}.loadbalancer.server.port`]: String(options.port),
-  };
-}
+/** Traefik finds a version of an app by this name. */
+export const containerName = (appId: string, deploymentId: string) =>
+  `nocap-${short(appId)}-${short(deploymentId)}`;
 
 /** Finds a program on PATH once, so the environment we pass to `docker run` cannot change it. */
 function findBinary(name: string): string {
@@ -204,12 +216,16 @@ const HARDENING = [
   ...["--security-opt", "no-new-privileges:true"],
   ...["--cap-drop", "NET_RAW", "--cap-drop", "MKNOD"],
   ...["--pids-limit", "4096"],
+  // Docker keeps every line of a container forever unless told otherwise.
+  ...["--log-driver", "json-file", "--log-opt", "max-size=20m", "--log-opt", "max-file=3"],
 ];
 
 interface ExecOptions {
   log?: LogLine;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  /** Only `log` gets the output. For a lot of it. */
+  discard?: boolean;
 }
 
 export class CommandError extends Error {
@@ -222,6 +238,23 @@ export class CommandError extends Error {
 }
 
 /** Runs a command without a shell. Streams its output to `log` and returns stdout. */
+/** Cuts output into lines. A chunk can end in the middle of one: the rest waits for the next. */
+export function lineReader(log?: LogLine) {
+  let rest = "";
+  return {
+    write(text: string) {
+      if (!log) return;
+      const lines = (rest + text).split(/\r?\n/);
+      rest = lines.pop() ?? "";
+      for (const line of lines) if (line) log(line);
+    },
+    end() {
+      if (rest) log?.(rest);
+      rest = "";
+    },
+  };
+}
+
 function exec(command: string, args: string[], options: ExecOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -231,18 +264,20 @@ function exec(command: string, args: string[], options: ExecOptions = {}): Promi
     });
     let stdout = "";
     let tail = "";
-    const onData = (chunk: Buffer, isStdout: boolean) => {
-      const text = chunk.toString("utf8");
-      if (isStdout) stdout += text;
+    const lines = { stdout: lineReader(options.log), stderr: lineReader(options.log) };
+    const onData = (text: string, stream: "stdout" | "stderr") => {
+      if (stream === "stdout" && !options.discard) stdout += text;
       tail = (tail + text).slice(-4000);
-      if (options.log) for (const line of text.split(/\r?\n/)) if (line) options.log(line);
+      lines[stream].write(text);
     };
-    child.stdout.on("data", (chunk: Buffer) => onData(chunk, true));
-    child.stderr.on("data", (chunk: Buffer) => onData(chunk, false));
+    child.stdout.setEncoding("utf8").on("data", (text: string) => onData(text, "stdout"));
+    child.stderr.setEncoding("utf8").on("data", (text: string) => onData(text, "stderr"));
     child.on("error", (err) =>
       reject(new CommandError(`Could not run ${command}: ${err.message}`, tail)),
     );
     child.on("close", (code) => {
+      lines.stdout.end();
+      lines.stderr.end();
       if (code === 0) resolve(stdout);
       else reject(new CommandError(`${args[0] ?? command} failed (exit code ${code})`, tail));
     });
@@ -300,7 +335,13 @@ export class DockerCliRuntime implements Runtime {
     return { sha, message };
   }
 
-  async build(dir: string, dockerfile: string, tag: string, log: LogLine) {
+  async build(
+    dir: string,
+    dockerfile: string,
+    tag: string,
+    log: LogLine,
+    args: Record<string, string> = {},
+  ) {
     // A repository can hold a link to a file outside it, and a failed build prints the Dockerfile.
     const [root, file] = await Promise.all([
       realpath(dir),
@@ -311,10 +352,12 @@ export class DockerCliRuntime implements Runtime {
     if (!file.startsWith(root + sep)) {
       throw new CommandError(`${dockerfile} points outside the repository`, "");
     }
-    await exec(this.docker, ["build", "--progress", "plain", "-f", file, "-t", tag, root], {
-      log,
-      env: dockerEnv({ DOCKER_BUILDKIT: "1" }),
-    });
+    const flags = envFlags(args, "--build-arg");
+    await exec(
+      this.docker,
+      ["build", "--progress", "plain", ...flags, "-f", file, "-t", tag, root],
+      { log, env: dockerEnv({ ...forContainer(args), DOCKER_BUILDKIT: "1" }) },
+    );
   }
 
   async pull(image: string, log: LogLine) {
@@ -325,13 +368,12 @@ export class DockerCliRuntime implements Runtime {
     const labels = {
       "nocap.app": options.appId,
       "nocap.deployment": options.deploymentId,
-      ...traefikLabels(options),
     };
     const args = [
       "run",
       "--detach",
       "--name",
-      `nocap-${short(options.appId)}-${short(options.deploymentId)}`,
+      containerName(options.appId, options.deploymentId),
       "--network",
       options.network,
       "--network-alias",
@@ -391,13 +433,32 @@ export class DockerCliRuntime implements Runtime {
     await exec(this.docker, ["rm", "--force", containerId]);
   }
 
-  async logs(containerId: string, tail: number) {
-    // Container output goes to both streams; collect both in order.
+  async logs(containerId: string, tail: number, since?: string) {
+    const args = ["logs", "--tail", String(tail), "--timestamps"];
+    if (since) args.push("--since", since);
     const lines: string[] = [];
-    await exec(this.docker, ["logs", "--tail", String(tail), "--timestamps", containerId], {
-      log: (line) => lines.push(line),
+    await exec(this.docker, [...args, containerId], {
+      log: (line) => lines.push(line.replace(COLOR_CODES, "")),
     });
-    return lines.join("\n");
+    return inOrder(lines).join("\n");
+  }
+
+  async hasImage(image: string) {
+    try {
+      await exec(this.docker, ["image", "inspect", "--format", "{{.Id}}", image]);
+      return true;
+    } catch (err) {
+      if (err instanceof CommandError && /no such image/i.test(err.output)) return false;
+      throw err;
+    }
+  }
+
+  async proxyLogs(since: string, onLine: LogLine) {
+    await exec(this.docker, ["logs", "--timestamps", "--since", since, "nocap-traefik"], {
+      log: onLine,
+      discard: true,
+      timeoutMs: 60_000,
+    });
   }
 
   async action(containerId: string, action: AppAction) {

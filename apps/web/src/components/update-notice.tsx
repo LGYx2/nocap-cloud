@@ -16,7 +16,7 @@ export function UpdateNotice({ className }: { className?: string }) {
     <section
       aria-label="New version"
       className={cn(
-        "flex flex-col gap-3 rounded-2xl border bg-card px-5 py-4 shadow-xs sm:flex-row sm:items-center",
+        "flex flex-col gap-3 rounded-2xl border bg-card px-5 py-4 sm:flex-row sm:items-center",
         update.security && "border-destructive/40",
         className,
       )}

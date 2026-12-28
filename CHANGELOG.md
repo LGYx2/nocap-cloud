@@ -48,6 +48,40 @@ All notable changes to this project are documented here. The format follows
 - Dashboard reorganised: one summary strip, services grouped by project with live usage, the
   server next to them, then recent deployments.
 - Log viewer with colors, steps you can fold, search, jump to the first error and download.
+- New panel layout: a project has its own menu (services, deployments, domains, databases,
+  monitoring, settings), and a switcher in the top bar opens another project on the same page.
+- Databases and Monitoring can show one project. Each project has a page with all its domains.
+- Deployments are grouped by day, and service cards show what each app and database is linked to.
+- Theme switch in the sidebar and in Settings. The panel follows the system until you pick one.
+- Log colors tell reads, changes, slow answers and failures apart, and a menu keeps only the lines
+  with warnings or errors.
+- Monitoring has a Logs page: what every app and database wrote, in one list, by project, service,
+  time, level and search. Logs are kept for 7 days, also when a deployment replaces the container.
+- Uptime page: 30 days of checks for every app, one bar a day, the page Nocap asks each app for,
+  checks of addresses on other servers, and how long each certificate is still valid.
+- Alerts page: rules for apps that stop answering, failed deployments, disk, memory, CPU and words
+  in the log, for the whole server, a project or one app. Alerts go to Slack, Discord, Telegram or
+  any webhook, with quiet hours at night. A webhook saved before keeps working.
+- A page for each incident: what happened step by step, the log of those minutes, a probable cause
+  when the readings show one, a note, and a report to download.
+- Traffic page: requests a minute, response time and errors of every app, the slowest addresses, the
+  most visited pages and where visitors come from. Counted from the server's own log, without
+  cookies or a script in your site, and visitor addresses are not stored. Alert rules can watch
+  errors and slow answers.
+- Choose for each variable if the build gets it, the running app or both. Names starting with
+  `NEXT_PUBLIC_`, `VITE_` and the like go to the build on their own, as build arguments.
+- Import a .env file into an app, by pasting it, dropping it or choosing it. The panel shows what is
+  new, what it replaces and what it skips before anything changes.
+- Shared variables: set a value once in a project and every app in it gets it on its next deploy. An
+  app that sets the same name keeps its own value.
+- Go back to a version of an app that was live before, from its Deployments tab. It takes seconds:
+  nothing is built, and the variables and the database stay as they are.
+- Containers keep at most 60 MB of log each, so an app that writes a lot cannot fill the disk.
+- Each domain says if it already points to the server, shows the DNS record to create, and when its
+  HTTPS works. Adding, changing or removing a domain applies within seconds, without a new deploy.
+  Apps deployed before this version keep their old routes until their next deploy.
+- A domain can redirect to another one of the same app, and `www` is added with one click.
+- Visitors move to a new version only once it is up, and the old one stays until they have moved.
 
 ### Security
 

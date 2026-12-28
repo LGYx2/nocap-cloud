@@ -9,13 +9,18 @@ import {
   domains,
   envVars,
   projects,
+  sharedVars,
 } from "@nocap/db";
 import {
   applicationInputSchema,
   applicationUpdateSchema,
+  canGoBack,
   domainInputSchema,
+  domainUpdateSchema,
   envVarsSchema,
+  isPublicVariable,
   type AppAction,
+  type AppVar,
   type DeploymentLog,
   type Domain,
   type LinkedVariable,
@@ -23,8 +28,10 @@ import {
 import type { AppContext } from "../app";
 import { audit } from "../audit";
 import { secretBox } from "../crypto";
+import { GO_BACK } from "../deployer";
 import { repoFullName } from "../git";
 import { confirmGuards, HttpError, parseBody, requireAuth } from "../http";
+import { sealVariables } from "../variables";
 import {
   findApplication,
   findDeployment,
@@ -185,6 +192,8 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
       const containers = await runtime.containers(current.id).catch(() => []);
       for (const container of containers) await runtime.remove(container.id).catch(() => undefined);
       await db.delete(applications).where(eq(applications.id, current.id));
+      await ctx.domains.write();
+      await ctx.logs.forget(current.id);
       await record(request, "application.deleted", current.id, { name: current.name });
       return reply.code(204).send();
     },
@@ -192,23 +201,54 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
 
   // ---------------------------------------------------------------- deployments
 
+  async function notDeploying(applicationId: string): Promise<void> {
+    const [active] = await db
+      .select({ id: deployments.id })
+      .from(deployments)
+      .where(
+        and(
+          eq(deployments.applicationId, applicationId),
+          inArray(deployments.status, ["queued", "building"]),
+        ),
+      );
+    if (active) throw new HttpError(409, "A deployment of this app is already in progress.");
+  }
+
   app.post<IdParams>(
     "/api/applications/:id/deploy",
     { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const current = await findApplication(db, request.params.id);
-      const [active] = await db
-        .select({ id: deployments.id })
-        .from(deployments)
-        .where(
-          and(
-            eq(deployments.applicationId, current.id),
-            inArray(deployments.status, ["queued", "building"]),
-          ),
-        );
-      if (active) throw new HttpError(409, "A deployment of this app is already in progress.");
+      await notDeploying(current.id);
       const id = await deployer.enqueue(current.id, current.lastDeployment ? "redeploy" : "manual");
       await record(request, "deployment.created", id, {
+        name: current.name,
+        application: current.id,
+      });
+      return reply.code(202).send({ deployment: await findDeployment(db, id) });
+    },
+  );
+
+  app.post<IdParams>(
+    "/api/deployments/:id/go-back",
+    { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const version = await findDeployment(db, request.params.id);
+      const current = await findApplication(db, version.applicationId);
+      await notDeploying(current.id);
+      const [live] = await db
+        .select({ imageTag: deployments.imageTag })
+        .from(deployments)
+        .where(and(eq(deployments.applicationId, current.id), eq(deployments.status, "running")));
+      if (!canGoBack(version, live)) {
+        throw new HttpError(409, "Only a version that was live before can be used again.");
+      }
+      // An image from a registry is pulled again. One built here has to be here still.
+      if (current.source === "git" && !(await runtime.hasImage(version.imageTag ?? ""))) {
+        throw new HttpError(409, "That version is no longer on the server.");
+      }
+      const id = await deployer.enqueue(current.id, GO_BACK, version);
+      await record(request, "deployment.went_back", id, {
         name: current.name,
         application: current.id,
       });
@@ -338,31 +378,99 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
           fields: { hostname: "This is the panel's own domain" },
         });
       }
+      const names = [input.hostname];
+      if (input.www && !input.hostname.startsWith("www.")) names.push(`www.${input.hostname}`);
       const [taken] = await db
-        .select({ id: domains.id })
+        .select({ hostname: domains.hostname })
         .from(domains)
-        .where(eq(domains.hostname, input.hostname));
+        .where(inArray(domains.hostname, names));
       if (taken) {
+        const it = taken.hostname === input.hostname ? "This domain" : taken.hostname;
         return reply.code(400).send({
           error: "Check the highlighted fields",
-          fields: { hostname: "This domain is already used by an app" },
+          fields: { hostname: `${it} is already used by an app` },
         });
       }
-      const [row] = await db
+      const rows = await db
         .insert(domains)
-        .values({ applicationId: current.id, hostname: input.hostname })
+        .values(
+          names.map((hostname, n) => ({
+            ...{ applicationId: current.id, hostname },
+            redirectTo: n > 0 ? input.hostname : null,
+          })),
+        )
         .returning();
+      const [row] = rows;
       if (!row) throw new Error("Domain was not created");
-      await record(request, "domain.created", row.id, { hostname: row.hostname });
-      return reply.code(201).send({ domain: toDomain(row) });
+      for (const { id, hostname } of rows)
+        await record(request, "domain.created", id, { hostname });
+      await ctx.domains.write();
+      const [checked = row] = await Promise.all(rows.map((each) => ctx.domains.check(each)));
+      return reply.code(201).send({ domain: toDomain(checked) });
     },
   );
 
-  app.delete<IdParams>("/api/domains/:id", { preHandler: requireAuth }, async (request, reply) => {
-    if (!UUID.test(request.params.id)) throw new HttpError(404, "Domain not found");
-    const [row] = await db.delete(domains).where(eq(domains.id, request.params.id)).returning();
+  const findDomain = async (id: string) => {
+    const [row] = UUID.test(id) ? await db.select().from(domains).where(eq(domains.id, id)) : [];
     if (!row) throw new HttpError(404, "Domain not found");
-    await record(request, "domain.deleted", row.id, { hostname: row.hostname });
+    return row;
+  };
+
+  // Looks up the DNS and the certificate again, for someone who just changed a record.
+  app.post<IdParams>(
+    "/api/domains/:id/check",
+    { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+    async (request) => {
+      const row = await findDomain(request.params.id);
+      ctx.certificates.forget(row.hostname);
+      return { domain: toDomain(await ctx.domains.check(row)) };
+    },
+  );
+
+  app.patch<IdParams>("/api/domains/:id", { preHandler: requireAuth }, async (request, reply) => {
+    const input = parseBody(domainUpdateSchema, request, reply);
+    if (!input) return;
+    const current = await findDomain(request.params.id);
+    const { redirectTo } = input;
+    if (redirectTo) {
+      const siblings = await db
+        .select()
+        .from(domains)
+        .where(eq(domains.applicationId, current.applicationId));
+      const target = siblings.find((d) => d.hostname === redirectTo && d.id !== current.id);
+      if (!target) throw new HttpError(400, "Choose another domain of this app");
+      // One step only, so a redirect can never go round in circles.
+      if (target.redirectTo) throw new HttpError(400, `${redirectTo} is a redirect itself`);
+      if (siblings.some((d) => d.redirectTo === current.hostname)) {
+        throw new HttpError(400, "Another domain redirects to this one. Change that one first.");
+      }
+    }
+    const [row] = await db
+      .update(domains)
+      .set({ redirectTo })
+      .where(eq(domains.id, current.id))
+      .returning();
+    if (!row) throw new HttpError(404, "Domain not found");
+    await ctx.domains.write();
+    await record(request, "domain.updated", row.id, { hostname: row.hostname, redirectTo });
+    return { domain: toDomain(row) };
+  });
+
+  app.delete<IdParams>("/api/domains/:id", { preHandler: requireAuth }, async (request, reply) => {
+    const current = await findDomain(request.params.id);
+    await db.delete(domains).where(eq(domains.id, current.id));
+    // Domains that led here open the app themselves from now on.
+    await db
+      .update(domains)
+      .set({ redirectTo: null })
+      .where(
+        and(
+          eq(domains.applicationId, current.applicationId),
+          eq(domains.redirectTo, current.hostname),
+        ),
+      );
+    await ctx.domains.write();
+    await record(request, "domain.deleted", current.id, { hostname: current.hostname });
     return reply.code(204).send();
   });
 
@@ -372,13 +480,19 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
   app.get<IdParams>("/api/applications/:id/env", { preHandler: requireAuth }, async (request) => {
     const current = await findApplication(db, request.params.id);
     const rows = await db
-      .select({ key: envVars.key })
+      .select({ key: envVars.key, build: envVars.build, run: envVars.run })
       .from(envVars)
       .where(eq(envVars.applicationId, current.id))
       .orderBy(envVars.key);
+    const shared = await db
+      .select({ key: sharedVars.key })
+      .from(sharedVars)
+      .where(eq(sharedVars.projectId, current.projectId))
+      .orderBy(sharedVars.key);
     return {
-      vars: rows.map((row) => ({ key: row.key, value: null })),
+      vars: rows.map((row): AppVar => ({ ...row, value: null })),
       linked: await linkedVariables(current.id),
+      shared: shared.map((row) => row.key),
     };
   });
 
@@ -413,24 +527,29 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
           error: `${clash.key} comes from a linked database. Unlink it first or use another name.`,
         });
       }
+      const vars = input.vars.map((v) => ({
+        ...v,
+        // Where it is available does not matter for an image that is built somewhere else.
+        build: current.source === "git" && (v.build ?? isPublicVariable(v.key)),
+        run: current.source !== "git" || (v.run ?? true),
+      }));
+      const nowhere = vars.find((v) => !v.build && !v.run);
+      if (nowhere) {
+        throw new HttpError(400, `Choose Build, Running app or both for ${nowhere.key}.`);
+      }
       await recent(request);
       const box = secretBox(config.NOCAP_SECRET);
       await db.transaction(async (tx) => {
-        const saved = new Map(
-          (await tx.select().from(envVars).where(eq(envVars.applicationId, current.id))).map(
-            (row) => [row.key, row.valueEnc],
-          ),
-        );
-        // The panel does not know the values it has not shown, so it sends only the names.
-        const unknown = input.vars.find((v) => v.value == null && !saved.has(v.key));
-        if (unknown) throw new HttpError(400, `Enter a value for ${unknown.key}.`);
+        const saved = await tx.select().from(envVars).where(eq(envVars.applicationId, current.id));
+        const values = sealVariables(vars, saved, box);
         await tx.delete(envVars).where(eq(envVars.applicationId, current.id));
-        if (input.vars.length > 0) {
+        if (values.length > 0) {
           await tx.insert(envVars).values(
-            input.vars.map((v) => ({
+            values.map((value, i) => ({
+              ...value,
               applicationId: current.id,
-              key: v.key,
-              valueEnc: v.value == null ? (saved.get(v.key) ?? "") : box.seal(v.value),
+              build: vars[i]?.build,
+              run: vars[i]?.run,
             })),
           );
         }
@@ -439,7 +558,9 @@ export async function applicationRoutes(app: FastifyInstance, ctx: AppContext): 
         name: current.name,
         keys: input.vars.map((v) => v.key),
       });
-      return { vars: input.vars.map((v) => ({ key: v.key, value: null })) };
+      return {
+        vars: vars.map(({ key, build, run }): AppVar => ({ key, value: null, build, run })),
+      };
     },
   );
 }
@@ -450,6 +571,12 @@ function toDomain(row: typeof domains.$inferSelect): Domain {
     applicationId: row.applicationId,
     hostname: row.hostname,
     https: row.https,
+    redirectTo: row.redirectTo,
+    checkedAt: row.checkedAt?.toISOString() ?? null,
+    pointsHere: row.pointsHere,
+    pointsTo: row.pointsTo,
+    ipv6: row.ipv6,
+    hasCertificate: row.hasCertificate,
     createdAt: row.createdAt.toISOString(),
   };
 }

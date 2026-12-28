@@ -7,61 +7,64 @@
  */
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  --background: #ffffff;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --primary: #171717;
+  --primary-foreground: #fafafa;
+  --muted: #f5f5f5;
+  --muted-foreground: #6b6b6b;
+  --accent: #f5f5f5;
+  --border: #e5e5e5;
+  --input: #e5e5e5;
+  --ring: #a1a1a1;
+  --destructive: #b42318;
   --field: transparent;
-  --shell: oklch(0.955 0 0);
-  --sidebar: oklch(0.985 0 0);
+  --sidebar: #fafafa;
+  --live: #1f7fd6;
+  --warn: #8a5300;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --field: oklch(1 0 0 / 4.5%);
-    --shell: oklch(0.1 0 0);
-    --sidebar: oklch(0.165 0 0);
+    --background: #0a0a0a;
+    --foreground: #fafafa;
+    --card: #171717;
+    --primary: #e5e5e5;
+    --primary-foreground: #171717;
+    --muted: #262626;
+    --muted-foreground: #a1a1a1;
+    --accent: #262626;
+    --border: #2b2b2b;
+    --input: #3a3a3a;
+    --ring: #737373;
+    --destructive: #f2827c;
+    --field: #1c1c1c;
+    --sidebar: #101010;
+    --live: #4aa3f0;
+    --warn: #f0b45c;
     color-scheme: dark;
   }
 }
 
 :root[data-theme="dark"] {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --field: oklch(1 0 0 / 4.5%);
-  --shell: oklch(0.1 0 0);
-  --sidebar: oklch(0.165 0 0);
+  --background: #0a0a0a;
+  --foreground: #fafafa;
+  --card: #171717;
+  --primary: #e5e5e5;
+  --primary-foreground: #171717;
+  --muted: #262626;
+  --muted-foreground: #a1a1a1;
+  --accent: #262626;
+  --border: #2b2b2b;
+  --input: #3a3a3a;
+  --ring: #737373;
+  --destructive: #f2827c;
+  --field: #1c1c1c;
+  --sidebar: #101010;
+  --live: #4aa3f0;
+  --warn: #f0b45c;
   color-scheme: dark;
 }
 
@@ -91,25 +94,28 @@
   --color-ring: var(--ring);
   --color-destructive: var(--destructive);
   --color-field: var(--field);
-  --color-shell: var(--shell);
   --color-sidebar: var(--sidebar);
   /* Status colors: the only color in the panel, so a glance shows what needs attention. */
-  --color-live: oklch(0.62 0.17 250);
+  --color-live: var(--live);
+  --color-warn: var(--warn);
   --color-busy: oklch(0.6 0.2 295);
   /*
-   * Terminal: dark in both themes, like a real one. A slight blue in the grays, and five accent
-   * colors that each mean one thing. All pass 4.5:1 on the terminal background.
+   * Terminal: dark in both themes, like a real one. Each color means one thing: blue reads,
+   * purple changes, green went well, amber is slow or needs a look, red failed.
    */
-  --color-terminal: oklch(0.165 0.006 265);
-  --color-terminal-bar: oklch(0.2 0.007 265);
-  --color-term-fg: oklch(0.88 0.008 260);
-  --color-term-dim: oklch(0.64 0.012 260);
-  --color-term-bright: oklch(0.97 0.004 260);
-  --color-term-accent: oklch(0.76 0.13 295);
-  --color-term-info: oklch(0.76 0.12 245);
-  --color-term-warn: oklch(0.83 0.13 75);
-  --color-term-error: oklch(0.73 0.16 22);
-  --color-term-string: oklch(0.84 0.06 280);
+  --color-terminal: #0f1218;
+  --color-terminal-bar: #171b23;
+  --color-term-line: #262b36;
+  --color-term-fg: #d5dae3;
+  --color-term-dim: #8e97a8;
+  --color-term-bright: #f5f7fa;
+  --color-term-accent: #c7a6ff;
+  --color-term-info: #7ab8ff;
+  --color-term-ok: #6fdba8;
+  --color-term-teal: #5ed3d0;
+  --color-term-warn: #f7c56f;
+  --color-term-error: #ff8f87;
+  --color-term-string: #b9c6f5;
 
   /* Code values in the page (URLs, commands): follow the light and dark theme. */
   --color-code-accent: var(--code-accent);
@@ -160,13 +166,13 @@
 }
 
 .term-row[data-kind="error"] {
-  background: oklch(0.73 0.16 22 / 11%);
-  box-shadow: inset 2px 0 0 var(--color-term-error);
+  background: rgb(255 107 97 / 13%);
+  box-shadow: inset 3px 0 0 var(--color-term-error);
 }
 
 .term-row[data-kind="warn"] {
-  background: oklch(0.83 0.13 75 / 7%);
-  box-shadow: inset 2px 0 0 var(--color-term-warn);
+  background: rgb(247 197 111 / 8%);
+  box-shadow: inset 3px 0 0 var(--color-term-warn);
 }
 
 .term-row[data-kind="error"] .term-n {

@@ -9,7 +9,7 @@ import { BrandIcon } from "../components/brand";
 import { Alert, Button, Field } from "../components/ui";
 import { timeAgo } from "../lib/format";
 import { gitProvidersQuery, queryClient, settingsQuery } from "../queries";
-import { PageHeader } from "./AppShell";
+import { Page } from "./AppShell";
 
 /** Posts the GitHub App manifest to github.com, which creates the app and comes back to us. */
 function submitManifest(action: string, manifest: string) {
@@ -179,157 +179,148 @@ export function GitPage() {
   const dismiss = () => void navigate({ search: {} });
 
   return (
-    <>
-      <PageHeader
-        crumbs={[{ label: "Git providers" }]}
-        actions={
-          <>
-            <Button variant="outline" onClick={() => setConnecting("gitlab")}>
-              <PlusIcon />
-              GitLab
-            </Button>
-            <Button onClick={() => setConnecting("github")}>
-              <PlusIcon />
-              Connect GitHub
-            </Button>
-          </>
-        }
-      />
-      <main className="mx-auto max-w-6xl px-4 py-6 md:px-8 md:py-8">
-        <h1 className="text-2xl font-semibold tracking-tight">Git providers</h1>
-        <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-          Connect GitHub or GitLab to deploy private repositories and to deploy automatically on
-          every push. Public repositories work without an account.
-        </p>
+    <Page
+      crumbs={[{ label: "Git providers" }]}
+      title="Git providers"
+      description="Connect GitHub or GitLab to deploy private repositories and to deploy automatically on every push. Public repositories work without an account."
+      actions={
+        <>
+          <Button variant="outline" onClick={() => setConnecting("gitlab")}>
+            <PlusIcon />
+            GitLab
+          </Button>
+          <Button onClick={() => setConnecting("github")}>
+            <PlusIcon />
+            Connect GitHub
+          </Button>
+        </>
+      }
+    >
+      {search.installed ? (
+        <div className="mb-5 flex items-start gap-3 rounded-xl border border-live/30 bg-live/10 p-4 text-sm">
+          <CheckIcon className="mt-0.5 size-4 text-live" />
+          <div className="flex-1">
+            <p className="font-medium">GitHub is connected.</p>
+            <p className="text-muted-foreground">
+              Create an app and pick a repository from the list. Pushes to its branch deploy it.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={dismiss}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+      {search.error ? (
+        <div className="mb-5">
+          <Alert>{search.error}</Alert>
+        </div>
+      ) : null}
+      {error ? (
+        <div className="mb-5">
+          <Alert>{error.message}</Alert>
+        </div>
+      ) : null}
 
-        {search.installed ? (
-          <div className="mt-6 flex items-start gap-3 rounded-xl border border-live/30 bg-live/10 p-4 text-sm">
-            <CheckIcon className="mt-0.5 size-4 text-live" />
-            <div className="flex-1">
-              <p className="font-medium">GitHub is connected.</p>
-              <p className="text-muted-foreground">
-                Create an app and pick a repository from the list. Pushes to its branch deploy it.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={dismiss}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              Dismiss
-            </button>
-          </div>
-        ) : null}
-        {search.error ? (
-          <div className="mt-6">
-            <Alert>{search.error}</Alert>
-          </div>
-        ) : null}
-        {error ? (
-          <div className="mt-6">
-            <Alert>{error.message}</Alert>
-          </div>
-        ) : null}
-
-        {isPending ? (
-          <div className="mt-6 h-32 animate-pulse rounded-xl bg-muted/50" />
-        ) : providers.length === 0 ? (
-          <div className="mt-6 grid gap-4 md:grid-cols-2">
-            {[
-              {
-                type: "github" as const,
-                title: "GitHub",
-                text: "Creates a private GitHub App for this server in two clicks. Read-only access to the repositories you choose.",
-              },
-              {
-                type: "gitlab" as const,
-                title: "GitLab",
-                text: "gitlab.com or your own GitLab. Uses a personal access token, stored encrypted.",
-              },
-            ].map((option) => (
-              <button
-                key={option.type}
-                type="button"
-                onClick={() => setConnecting(option.type)}
-                className="flex flex-col items-start gap-3 rounded-2xl border bg-card p-6 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-foreground/20 hover:shadow-md"
-              >
-                <span className="flex size-10 items-center justify-center rounded-lg border bg-muted">
-                  <BrandIcon name={option.type} className="size-5" />
-                </span>
-                <span className="text-base font-semibold">Connect {option.title}</span>
-                <span className="text-sm text-muted-foreground">{option.text}</span>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <ul className="mt-6 space-y-2">
-            {providers.map((provider) => (
-              <li
-                key={provider.id}
-                className="flex flex-wrap items-center gap-4 rounded-2xl border bg-card px-5 py-4 shadow-xs"
-              >
-                <span className="flex size-10 items-center justify-center rounded-lg border bg-muted">
-                  <BrandIcon name={provider.type} className="size-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium">{provider.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {provider.type === "github" ? "GitHub App" : "GitLab token"} · connected{" "}
-                    {timeAgo(provider.createdAt)}
-                    {provider.type === "github" && !provider.installed ? (
-                      <span className="ml-2 text-destructive">
-                        Not installed on any account yet
-                      </span>
-                    ) : null}
-                  </p>
-                </div>
-                {provider.installUrl && !DEMO ? (
-                  <a
-                    href={provider.installUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex h-9 items-center gap-2 rounded-lg border bg-background px-3 text-sm font-medium shadow-xs hover:bg-accent"
-                  >
-                    Choose repositories
-                    <ExternalLinkIcon />
-                  </a>
-                ) : null}
-                <Button
-                  variant="ghost"
-                  aria-label={`Disconnect ${provider.name}`}
-                  onClick={() => setRemoving(provider)}
-                  className="px-2.5 text-muted-foreground hover:text-destructive"
-                >
-                  <TrashIcon />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        <section className="mt-8 grid gap-4 md:grid-cols-3">
+      {isPending ? (
+        <div className="h-32 animate-pulse rounded-xl bg-muted/50" />
+      ) : providers.length === 0 ? (
+        <div className="grid gap-5 md:grid-cols-2">
           {[
             {
-              title: "Deploy on push",
-              text: "Apps follow a branch. A push to it starts a deployment, and you can watch it live.",
+              type: "github" as const,
+              title: "GitHub",
+              text: "Creates a private GitHub App for this server in two clicks. Read-only access to the repositories you choose.",
             },
             {
-              title: "Private repositories",
-              text: "Code is cloned with short-lived tokens that never appear in logs or images.",
+              type: "gitlab" as const,
+              title: "GitLab",
+              text: "gitlab.com or your own GitLab. Uses a personal access token, stored encrypted.",
             },
-            {
-              title: "Any other CI",
-              text: "Every app also has a deploy hook URL in its Settings, for Bitbucket, Gitea or a script.",
-            },
-          ].map((item) => (
-            <div key={item.title} className="rounded-xl border p-5">
-              <RocketIcon className="size-4 text-muted-foreground" />
-              <h3 className="mt-3 text-sm font-semibold">{item.title}</h3>
-              <p className="mt-1 text-sm text-muted-foreground">{item.text}</p>
-            </div>
+          ].map((option) => (
+            <button
+              key={option.type}
+              type="button"
+              onClick={() => setConnecting(option.type)}
+              className="flex flex-col items-start gap-3 rounded-2xl border bg-card p-6 text-left transition-colors hover:border-foreground/30"
+            >
+              <span className="flex size-10 items-center justify-center rounded-lg border bg-muted">
+                <BrandIcon name={option.type} className="size-5" />
+              </span>
+              <span className="text-base font-semibold">Connect {option.title}</span>
+              <span className="text-sm text-muted-foreground">{option.text}</span>
+            </button>
           ))}
-        </section>
-      </main>
+        </div>
+      ) : (
+        <ul className="space-y-3">
+          {providers.map((provider) => (
+            <li
+              key={provider.id}
+              className="flex flex-wrap items-center gap-4 rounded-2xl border bg-card px-5 py-4"
+            >
+              <span className="flex size-10 items-center justify-center rounded-lg border bg-muted">
+                <BrandIcon name={provider.type} className="size-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">{provider.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {provider.type === "github" ? "GitHub App" : "GitLab token"} · connected{" "}
+                  {timeAgo(provider.createdAt)}
+                  {provider.type === "github" && !provider.installed ? (
+                    <span className="ml-2 text-destructive">Not installed on any account yet</span>
+                  ) : null}
+                </p>
+              </div>
+              {provider.installUrl && !DEMO ? (
+                <a
+                  href={provider.installUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-9 items-center gap-2 rounded-lg border bg-background px-3 text-sm font-medium hover:bg-accent"
+                >
+                  Choose repositories
+                  <ExternalLinkIcon />
+                </a>
+              ) : null}
+              <Button
+                variant="ghost"
+                aria-label={`Disconnect ${provider.name}`}
+                onClick={() => setRemoving(provider)}
+                className="px-2.5 text-muted-foreground hover:text-destructive"
+              >
+                <TrashIcon />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <section className="mt-8 grid gap-4 md:grid-cols-3">
+        {[
+          {
+            title: "Deploy on push",
+            text: "Apps follow a branch. A push to it starts a deployment, and you can watch it live.",
+          },
+          {
+            title: "Private repositories",
+            text: "Code is cloned with short-lived tokens that never appear in logs or images.",
+          },
+          {
+            title: "Any other CI",
+            text: "Every app also has a deploy hook URL in its Settings, for Bitbucket, Gitea or a script.",
+          },
+        ].map((item) => (
+          <div key={item.title} className="rounded-xl border p-5">
+            <RocketIcon className="size-4 text-muted-foreground" />
+            <h3 className="mt-3 text-sm font-semibold">{item.title}</h3>
+            <p className="mt-1 text-sm text-muted-foreground">{item.text}</p>
+          </div>
+        ))}
+      </section>
 
       <Dialog
         open={connecting === "github"}
@@ -369,6 +360,6 @@ export function GitPage() {
           </Button>
         </div>
       </Dialog>
-    </>
+    </Page>
   );
 }

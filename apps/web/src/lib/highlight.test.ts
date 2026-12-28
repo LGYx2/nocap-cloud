@@ -19,10 +19,17 @@ describe("log highlighting", () => {
   it("colors timestamps, methods, status codes and durations", () => {
     expect(kinds("2026-11-07T12:00:01.123Z GET /health 404 3ms")).toEqual([
       "dim:2026-11-07T12:00:01.123Z",
-      "accent:GET",
+      "info:GET",
       "warn:404",
       "dim:3ms",
     ]);
+  });
+
+  it("separates reads from changes, and points out slow and failed requests", () => {
+    expect(kinds("GET /orders 200 12ms")).toEqual(["info:GET", "ok:200", "dim:12ms"]);
+    expect(kinds("POST /orders 201 1840ms")).toEqual(["accent:POST", "ok:201", "warn:1840ms"]);
+    expect(highlightLine("GET /orders 502 12ms").kind).toBe("error");
+    expect(highlightLine("GET /orders 200 502ms").kind).toBe("plain");
   });
 
   it("only treats three digit numbers as status codes on HTTP lines", () => {

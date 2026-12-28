@@ -58,6 +58,7 @@ describe("container rules", () => {
         PidsLimit: 4096,
         CapDrop: ["MKNOD", "NET_RAW"],
         SecurityOpt: ["no-new-privileges:true"],
+        LogConfig: { Type: "json-file", Config: { "max-size": "20m", "max-file": "3" } },
         RestartPolicy: { Name: "unless-stopped" },
       },
       NetworkingConfig: { EndpointsConfig: { [NET]: { Aliases: ["nocap-1a2b3c4d"] } } },
@@ -185,9 +186,14 @@ describe("the guard in front of a daemon", () => {
         if (id === "gone") return res.writeHead(404).end("{}");
         if (id) {
           const Labels = id.startsWith("nocap-1a2b") ? { "nocap.app": "x" } : {};
-          return res.end(JSON.stringify({ Id: id, Config: { Labels, Env: ["SECRET=1"] } }));
+          const Name = id === "traefik-id" ? "/nocap-traefik" : `/${id}`;
+          return res
+            .writeHead(200, { "content-type": "application/json" })
+            .end(JSON.stringify({ Id: id, Name, Config: { Labels, Env: ["SECRET=1"] } }));
         }
-        res.end(JSON.stringify({ ok: true }));
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ ok: true }));
       });
     });
     daemon.on("upgrade", (req, socket) => {
@@ -236,6 +242,9 @@ describe("the guard in front of a daemon", () => {
     expect((await call("DELETE", "/v1.47/containers/nocap-postgres?force=1")).status).toBe(403);
     expect((await call("POST", "/v1.47/containers/other-app/stop")).status).toBe(403);
     expect((await call("GET", "/v1.47/containers/other-app/logs")).status).toBe(403);
+    // Traefik's log has the requests. Nothing else may be done to it.
+    expect((await call("GET", "/v1.47/containers/traefik-id/logs")).status).toBe(200);
+    expect((await call("POST", "/v1.47/containers/traefik-id/stop")).status).toBe(403);
     expect(seen.filter((r) => r.method !== "GET")).toHaveLength(1);
   });
 

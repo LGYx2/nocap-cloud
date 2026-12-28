@@ -50,6 +50,41 @@
       "when": 1797208168082,
       "tag": "0006_app_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797259997346,
+      "tag": "0007_monitoring_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797261452696,
+      "tag": "0008_traffic",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797276374349,
+      "tag": "0009_shared_vars",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797276875178,
+      "tag": "0010_env_vars_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797277663824,
+      "tag": "0011_domain_status",
+      "breakpoints": true
     }
   ]
 }

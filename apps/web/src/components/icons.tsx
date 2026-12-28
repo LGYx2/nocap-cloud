@@ -318,3 +318,9 @@ export const DownloadIcon = (p: IconProps) => (
     <path d="M12 15V3M7 10l5 5 5-5M5 21h14" />
   </Icon>
 );
+
+export const ChevronsIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m7 15 5 5 5-5M7 9l5-5 5 5" />
+  </Icon>
+);
